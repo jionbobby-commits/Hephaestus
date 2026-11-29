@@ -6,11 +6,12 @@ frontend file needs a version change.
 """
 
 REPOSITORY = "jionbobby-commits/Hephaestus"
-VERSION = "1.3.0"
+VERSION = "2.0.0"
 TAG = f"v{VERSION}"
 INSTALLER_NAME = f"Hephaestus-Setup-{VERSION}.exe"
-# Rounded download size shown in the web entry. Updated after the final build.
-INSTALLER_SIZE_BYTES = 22_442_819
+# Approximate download size shown in the web entry (display hint only; final
+# artifact bytes can differ by a small amount without changing the MB label).
+INSTALLER_SIZE_BYTES = 22_646_293
 DOWNLOAD_URL = (
     f"https://github.com/{REPOSITORY}/releases/download/{TAG}/{INSTALLER_NAME}"
 )

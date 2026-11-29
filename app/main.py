@@ -1,3 +1,5 @@
+import logging
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -26,6 +28,19 @@ async def lifespan(_: FastAPI):
     # this module; web deployments must provision it explicitly.
     ensure_capability_token()
     create_db()
+    if os.getenv("HEPHAESTUS_DESKTOP") == "1":
+        # A brand-new desktop install has no snapshot to migrate, so create the
+        # V2 schema only while the database is still completely empty. Any
+        # existing note or frontend_state row keeps the explicit B1 flow.
+        from app.v2.bootstrap import bootstrap_empty_v2
+
+        try:
+            result = bootstrap_empty_v2()
+            logging.getLogger("hephaestus").info("V2 bootstrap: %s", result)
+        except Exception:
+            logging.getLogger("hephaestus").exception(
+                "V2 bootstrap failed; continuing in legacy mode"
+            )
     yield
 
 

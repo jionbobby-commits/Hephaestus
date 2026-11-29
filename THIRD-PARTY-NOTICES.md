@@ -1,6 +1,6 @@
 # 第三方依赖与许可证说明
 
-Hephaestus 使用 Python、FastAPI、SQLite 和 pywebview 等开源项目构建。本文件列出 V1.3.0 构建与验证环境中实际使用的直接依赖、构建工具和运行时组件，以及它们的许可证。
+Hephaestus 使用 Python、FastAPI、SQLite 和 pywebview 等开源项目构建。本文件列出 V2.0.0 构建与验证环境中实际使用的直接依赖、构建工具和运行时组件，以及它们的许可证。
 
 本项目自身当前尚未声明开源许可证，详见 README 的「许可证」章节。本文件不改变任何第三方许可证的效力。
 

@@ -11,6 +11,7 @@ __pycache__/
 build/
 develop-eggs/
 dist/
+dist-v1.3.0/
 downloads/
 eggs/
 .eggs/
@@ -187,6 +188,7 @@ data/
 !build/
 build/*
 !build/Hephaestus.spec
+!build/version_info.txt
 
 # V2 移动端：依赖与构建产物
 mobile/node_modules/

@@ -1,8 +1,9 @@
-# Hephaestus V1.3.0 Windows 安装与桌面版
+# Hephaestus V2.0.0 Windows 安装与桌面版
 
-V1.3.0 在 V1.2.1 基础上固定了桌面窗口布局：顶栏和侧栏固定，只有笔记列表和编辑区内部滚动；
-网页端新增 Windows 下载入口，发布页提供安装包、便携版、单文件版和 SHA256。
-应用仍然是本地优先的：后端只监听 127.0.0.1，笔记保存在本机 SQLite 文件，不依赖浏览器、不联网、不上传数据。
+V2.0.0 在 V1.3.0 桌面包的基础上加入 AI 工作区、助手人格和桌面 capability token 桥接，
+并保留固定窗口布局：顶栏和侧栏固定，只有笔记列表和编辑区内部滚动。
+应用仍然是本地优先的：后端只监听 127.0.0.1，笔记保存在本机 SQLite 文件，不依赖浏览器。
+AI 请求只会发送到用户自己配置的 Provider：本机 Ollama 不出设备，在线 API 由用户明确选择。
 
 ## 系统要求
 
@@ -12,7 +13,7 @@ V1.3.0 在 V1.2.1 基础上固定了桌面窗口布局：顶栏和侧栏固定�
 
 ## 窗口布局与滚动
 
-V1.3.0 使用真正的桌面应用布局：
+V2.0.0 使用真正的桌面应用布局：
 
 - 整个应用外壳固定，窗口滚动条不会让页面整体上下移动；
 - 顶部搜索栏、左侧导航和右侧编辑工具栏保持固定；
@@ -27,7 +28,7 @@ Web 版与 pywebview 桌面版共用同一套样式，鼠标滚轮、触摸板�
 
 ## 安装版（推荐）
 
-运行 **Hephaestus-Setup-1.3.0.exe**：
+运行 **Hephaestus-Setup-2.0.0.exe**：
 
 1. 安装程序先检测 WebView2 Runtime；缺失时给出中文提示，并可打开微软官方下载页。
 2. 默认安装到 **%LOCALAPPDATA%\Programs\Hephaestus**，按用户安装，不需要管理员权限；
@@ -40,7 +41,7 @@ Web 版与 pywebview 桌面版共用同一套样式，鼠标滚轮、触摸板�
 
 静默安装（供脚本或批量部署）：
 
-    Hephaestus-Setup-1.3.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="D:\Apps\Hephaestus" /TASKS=""
+    Hephaestus-Setup-2.0.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="D:\Apps\Hephaestus" /TASKS=""
 
 ### 覆盖升级
 
@@ -65,8 +66,8 @@ Hephaestus；安装程序也会尝试关闭占用文件的实例。
 
 ## 便携版
 
-- **Hephaestus-Portable-1.3.0.zip**：解压后运行 **Hephaestus\Hephaestus.exe**，无需安装。
-- **Hephaestus-1.3.0-onefile.exe**：单文件版本，双击即可运行。
+- **Hephaestus-Portable-2.0.0.zip**：解压后运行 **Hephaestus\Hephaestus.exe**，无需安装。
+- **Hephaestus-2.0.0-onefile.exe**：单文件版本，双击即可运行。
 
 便携版默认仍然把数据写到 **%LOCALAPPDATA%\Hephaestus**。如果希望数据跟着程序走：
 
@@ -99,6 +100,28 @@ Web 版右上角、搜索框右侧显示「Windows 版」入口，包含 Windows
 自动隐藏该入口，避免桌面用户重复下载。版本号、文件名、大小和下载地址集中在 app/release.py，
 发版时只需修改这一处配置并重新构建。
 
+## AI 工作区（Windows 桌面版）
+
+侧栏「AI 助手」进入 AI 工作区。当前 Windows 桌面端已完成 C3 本机验收：
+
+- 支持本机 Ollama（不需要 API Key，数据不出设备）和 OpenAI 兼容在线 Provider；
+- 支持会话创建、重命名、归档、删除、重开恢复，消息流式输出、停止生成和重新生成；
+- 助手默认名「赫淮斯托斯」，可修改名称、风格、长度和自定义提示词，安全约束固定追加；
+- Markdown 渲染会转义原始 HTML，只允许 http/https/mailto 链接，阻止 javascript:；
+- capability token 只在本机内存和 pywebview 原生桥中存在，不写入前端存储、URL 或日志；
+- Provider 密钥由系统密钥存储（Windows DPAPI）保管，不进入前端缓存、日志或 Git。
+
+C3 验收使用本机 Mock Provider 完成，没有调用真实收费 API，也没有下载大型模型。
+在线 Provider 的实际可用性、计费和网络行为需要用户自行配置后验证。
+macOS、Linux、Android、iOS 的 AI 原生桥接尚未完成，不能把 Windows 的 AI 能力视为全平台已支持。
+
+## AI 数据与迁移状态
+
+- Windows 全新安装、数据库完全为空时，首次启动会建立 V2 表结构和版本 1 迁移标记，AI 工作区可直接使用。
+- 已有笔记或 frontend_state 数据的旧数据库不会被自动迁移，继续以旧版数据模式运行；AI 工作区可能显示迁移待定。
+- 真实用户数据库的 B1 迁移尚未在本版本执行。需要迁移时必须使用显式、带备份和校验的 B1 流程，先演练再执行。
+- 卸载程序不会删除 %LOCALAPPDATA%\Hephaestus 中的数据库、AI Provider 配置或日志。
+
 ## 数据目录与备份
 
     %LOCALAPPDATA%\Hephaestus\
@@ -110,7 +133,8 @@ Web 版右上角、搜索框右侧显示「Windows 版」入口，包含 Windows
 - 数据库不会写入 EXE 所在目录、PyInstaller 临时目录或只读目录；移动或重装程序不会丢失笔记。
 - Web 模式（uvicorn app.main:app）继续使用原来的 data/hephaestus.db 或 HEPHAESTUS_DATABASE_URL，
   两种模式互不影响。
-- 数据库只通过 SQLAlchemy create_all 补齐缺失的表，不会删除或重建已有数据。
+- 旧版表由 SQLAlchemy create_all 补齐，不会删除或重建已有数据；V2 表只在桌面端数据库完全为空时创建。
+- 只要 notes 或 frontend_state 中已有任何一行，启动流程就不会自动创建 V2 表，也不会迁移旧数据。
 
 备份（先完全退出 Hephaestus）：
 
@@ -171,8 +195,8 @@ backups\，最后原子替换目标数据库。任何一步失败都不会修改
     & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\Hephaestus.iss
 
     # 5. 便携版与校验和
-    Compress-Archive -Path dist\Hephaestus -DestinationPath dist\Hephaestus-Portable-1.3.0.zip -Force
-    Get-FileHash dist\installer\Hephaestus-Setup-1.3.0.exe, dist\Hephaestus-Portable-1.3.0.zip, dist\Hephaestus-1.3.0-onefile.exe -Algorithm SHA256
+    Compress-Archive -Path dist\Hephaestus -DestinationPath dist\Hephaestus-Portable-2.0.0.zip -Force
+    Get-FileHash dist\installer\Hephaestus-Setup-2.0.0.exe, dist\Hephaestus-Portable-2.0.0.zip, dist\Hephaestus-2.0.0-onefile.exe -Algorithm SHA256
 
 - 打包配置：build/Hephaestus.spec，入口 desktop_launcher.py，静态资源 static/ 会一起打包。
 - 版本信息：VERSION、desktop/__init__.py、build/version_info.txt 和安装脚本中的版本号需要一致。
@@ -204,6 +228,8 @@ backups\，最后原子替换目标数据库。任何一步失败都不会修改
 - tests/test_desktop.py：桌面端路径、WebView2 检测、单实例、旧库导入、后端启动、持久化和自检
 - tests/test_healthcheck.py：健康检查地址规范化、失败分类、慢启动、宽限期、瞬时抖动、线程退出和关停不误报
 - tests/test_installer.py：静默安装、启动、写入笔记、覆盖升级、卸载保留数据、重装读取旧数据
+- tests/test_v2_ai*.py、tests/test_v2_bootstrap.py：AI 安全、人格、流式会话、停止/重开、空库 bootstrap 和旧库不自动迁移
+- tests/frontend/c3_chat_ui_verify.py：真实 WebView2 的 C3 AI 验收（Mock Provider）
 
-安装包测试需要先构建 dist/Hephaestus 和 dist/installer/Hephaestus-Setup-1.3.0.exe；
+安装包测试需要先构建 dist/Hephaestus 和 dist/installer/Hephaestus-Setup-2.0.0.exe；
 缺少产物时会整体跳过，其余测试不受影响。

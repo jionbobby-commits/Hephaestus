@@ -2,10 +2,10 @@
 
 **本地优先的 Windows 笔记应用：数据只保存在你自己的电脑上。**
 
-Hephaestus（赫淮斯托斯）是一个使用 Python、FastAPI、SQLite 和 pywebview 构建的本地笔记项目。它提供浏览器中的 Web 版，也提供无需浏览器、双击即用的 Windows 桌面版。笔记、标签和界面状态默认写入本机 SQLite 数据库，不上传云端。
+Hephaestus（赫淮斯托斯）是一个使用 Python、FastAPI、SQLite 和 pywebview 构建的本地笔记项目。它提供浏览器中的 Web 版，也提供无需浏览器、双击即用的 Windows 桌面版；V2.0.0 在 Windows 桌面端加入 AI 工作区、助手人格和本地 AI 会话。笔记、标签和界面状态默认写入本机 SQLite 数据库，不上传云端。
 
 [![Tests](https://github.com/jionbobby-commits/Hephaestus/actions/workflows/tests.yml/badge.svg)](https://github.com/jionbobby-commits/Hephaestus/actions/workflows/tests.yml)
-[![Version](https://img.shields.io/badge/version-1.3.0-1f7a4a)](https://github.com/jionbobby-commits/Hephaestus/releases)
+[![Version](https://img.shields.io/badge/version-2.0.0-1f7a4a)](https://github.com/jionbobby-commits/Hephaestus/releases)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB)](https://www.python.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D4)](https://github.com/jionbobby-commits/Hephaestus/releases)
 
@@ -33,8 +33,9 @@ Hephaestus（赫淮斯托斯）是一个使用 Python、FastAPI、SQLite 和 pyw
 
 - **本地优先**：默认使用本机 SQLite，不依赖云服务，不需要注册账号。
 - **两种形态**：同一套前端既能在浏览器中运行，也能封装为独立 Windows 桌面窗口。
-- **桌面体验**：V1.3.0 固定应用外壳，只有笔记列表和编辑区内部滚动，页面整体不随滚轮移动。
+- **桌面体验**：V2.0.0 延续固定应用外壳，只有笔记列表和编辑区内部滚动，页面整体不随滚轮移动。
 - **完整笔记操作**：创建、编辑、搜索、分类、标签、收藏、回收站、导入导出。
+- **Windows AI 工作区**：本机 Ollama 或在线 Provider；流式输出、停止、重新生成、会话恢复、助手人格。
 - **可离线使用**：安装桌面版后无需浏览器和网络；首次安装只需要系统具备 WebView2 Runtime。
 - **可验证的构建**：提供 Inno Setup 安装包、便携版 ZIP、单文件 EXE 和 SHA256 校验值。
 
@@ -42,15 +43,15 @@ Hephaestus（赫淮斯托斯）是一个使用 Python、FastAPI、SQLite 和 pyw
 
 > **Windows 桌面版，下载安装后即可离线使用。** 数据保存在本机，不需要安装 Python。
 
-[**下载 Hephaestus-Setup-1.3.0.exe**](https://github.com/jionbobby-commits/Hephaestus/releases/download/v1.3.0/Hephaestus-Setup-1.3.0.exe)
+[**下载 Hephaestus-Setup-2.0.0.exe**](https://github.com/jionbobby-commits/Hephaestus/releases/download/v2.0.0/Hephaestus-Setup-2.0.0.exe)
 
 | 文件 | 大小 | SHA256 |
 |---|---:|---|
-| Hephaestus-Setup-1.3.0.exe（推荐） | 22,441,960 字节（21.4 MB） | 675FC8F8BD935BB9CF4C0C94D4A1B1057A44C1328F2165518CCE7631CD0B2D59 |
-| Hephaestus-Portable-1.3.0.zip | 24,206,470 字节（23.1 MB） | B3D5E5AF32B8D07BA6CB99B01C0FA712ABD0454669C0F7CA6555287708A1CB82 |
-| Hephaestus-1.3.0-onefile.exe | 24,314,848 字节（23.2 MB） | 5EB6B93DCC090511CBD9C3341095FA7A6DFAFB50C8B0B4072AE38C0A20DBA8F3 |
+| Hephaestus-Setup-2.0.0.exe（推荐） | 22,645,118 字节（21.6 MB） | D8CB302E652EB40915FD960E1FF52586E4BF260D4A78720407B61F552BADC4F7 |
+| Hephaestus-Portable-2.0.0.zip | 24,347,230 字节（23.2 MB） | 6AEA8D945E933251E60706FB2B23BD4CE3D0D34B2E60EB0DD882FC3684DF76BF |
+| Hephaestus-2.0.0-onefile.exe | 24,527,279 字节（23.4 MB） | 134D3939AC9A136C1B9392F99A68E400EF84C4ECE8B1D8C8F3BAFCA0E21B2A0C |
 
-安装包、便携版和单文件版都来自同一份 V1.3.0 源码构建。完整校验值也见 [Release 页面](https://github.com/jionbobby-commits/Hephaestus/releases/tag/v1.3.0) 和 [SHA256SUMS.txt](https://github.com/jionbobby-commits/Hephaestus/releases/download/v1.3.0/SHA256SUMS.txt)。
+安装包、便携版和单文件版都来自同一份 V2.0.0 源码构建。完整校验值也见 [Release 页面](https://github.com/jionbobby-commits/Hephaestus/releases/tag/v2.0.0) 和 [SHA256SUMS.txt](https://github.com/jionbobby-commits/Hephaestus/releases/download/v2.0.0/SHA256SUMS.txt)。
 
 **系统要求**：Windows 10/11 x64；Microsoft Edge WebView2 Runtime（Windows 11 通常已内置，Windows 10 如缺失会提示官方安装地址）；约 100 MB 磁盘空间。安装程序本身不要求管理员权限。
 
@@ -73,7 +74,7 @@ Web 模式默认把数据库放在项目下的 data/hephaestus.db；桌面模式
 
 ## Windows 安装步骤
 
-1. 从 [Release 页面](https://github.com/jionbobby-commits/Hephaestus/releases/tag/v1.3.0) 下载 Hephaestus-Setup-1.3.0.exe。
+1. 从 [Release 页面](https://github.com/jionbobby-commits/Hephaestus/releases/tag/v2.0.0) 下载 Hephaestus-Setup-2.0.0.exe。
 2. 双击安装包。安装程序默认按当前用户安装到 %LOCALAPPDATA%\Programs\Hephaestus，无需管理员权限。
 3. 选择是否创建桌面快捷方式；开始菜单会创建「Hephaestus」入口。
 4. 安装完成后启动 Hephaestus。首次启动会在 %LOCALAPPDATA%\Hephaestus 创建数据库和日志目录。
@@ -82,7 +83,7 @@ Web 模式默认把数据库放在项目下的 data/hephaestus.db；桌面模式
 静默安装示例：
 
 ```powershell
-Hephaestus-Setup-1.3.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="D:\Apps\Hephaestus" /TASKS=""
+Hephaestus-Setup-2.0.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="D:\Apps\Hephaestus" /TASKS=""
 ```
 
 **升级**：直接运行新版本安装包覆盖安装即可。安装程序使用固定 AppId，程序文件被替换，%LOCALAPPDATA%\Hephaestus 中的数据库不会被覆盖。
@@ -103,6 +104,8 @@ Hephaestus-Setup-1.3.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="D
 | 导入导出 | Markdown / TXT 导入，笔记导出 |
 | 界面状态 | 深色/浅色主题、布局和排序等前端状态持久化到 SQLite |
 | 桌面封装 | 独立窗口、自动端口、健康检查、优雅关停、单实例、WebView2 检测 |
+| AI 工作区 | 会话管理、Markdown、代码高亮、SSE 流式输出、停止/重新生成、Provider 与模型选择（Windows 桌面端已完成 C3 验收） |
+| 助手人格 | 默认「赫淮斯托斯」；专业/简洁/友好/学术/创意风格、自定义提示词、长度偏好、持久化 |
 | 数据兼容 | 旧版 SQLite 结构可直接读取；桌面模式可安全导入旧数据库并先备份 |
 
 ## 技术架构
@@ -110,6 +113,7 @@ Hephaestus-Setup-1.3.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="D
 ```text
 ┌──────────────────────────────┐
 │  static/ 原生 HTML/CSS/JS 前端 │
+│  笔记 UI + AI 工作区 chat.js   │
 │  localStorage + /api/state     │
 └──────────────┬───────────────┘
                │ HTTP (127.0.0.1)
@@ -118,6 +122,7 @@ Hephaestus-Setup-1.3.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="D
 │  routers/notes.py             │
 │  routers/state.py             │
 │  services/notes.py            │
+│  app/v2/  数据层、AI 与迁移    │
 └──────────────┬───────────────┘
                │ SQLAlchemy
 ┌──────────────▼───────────────┐
@@ -134,6 +139,7 @@ PyInstaller 打包为 onedir / onefile；Inno Setup 生成安装包
 主要技术：
 
 - 后端：Python 3.10+、FastAPI、Pydantic v2、SQLAlchemy 2、SQLite
+- AI：Ollama / OpenAI 兼容 Provider、SSE 流式输出、Windows DPAPI 密钥存储
 - 前端：原生 HTML、CSS、JavaScript，无前端框架和构建步骤
 - 桌面：pywebview 6、pythonnet、WebView2 Runtime
 - 打包：PyInstaller 6（onedir / onefile）、Inno Setup 6
@@ -149,7 +155,9 @@ PyInstaller 打包为 onedir / onefile；Inno Setup 生成安装包
 | Web 版 | data/hephaestus.db | 项目目录下 data\ |
 
 - 数据库、日志和备份都在本机，不包含上传或云同步逻辑。
-- 日志只记录启动、端口、健康检查和错误信息，不记录笔记正文。
+- AI 请求只会发送到用户选择的 Provider：本机 Ollama 不离开设备；在线 API 由用户明确配置。
+- AI Provider 密钥由系统密钥存储保管，不写入前端存储、URL、日志或 Git；capability token 只在本机内存和桌面原生桥中存在。
+- 日志只记录启动、端口、健康检查和错误信息，不记录笔记正文或密钥。
 - 桌面版只监听 127.0.0.1，不对外网开放。
 - 当前版本是**单用户、单工作区**设计，没有登录、权限和多用户隔离。不要直接部署到公网。
 - 安装包不包含数据库、个人笔记、日志、密钥或开发环境文件。
@@ -168,6 +176,8 @@ PyInstaller 打包为 onedir / onefile；Inno Setup 生成安装包
 2. 先把当前数据库另存一份，避免恢复失败时丢失现有数据。
 3. 用备份文件覆盖 %LOCALAPPDATA%\Hephaestus\hephaestus.db。
 4. 重新启动，确认笔记数量和内容。
+
+**V2 数据迁移**：V2.0.0 不会自动迁移已有旧数据库。全新安装且数据库完全为空时，桌面端会建立 V2 表结构；已有 notes 或 frontend_state 数据会继续以旧版模式运行。真实迁移必须使用显式、带备份和校验的 B1 流程，先演练再执行。
 
 **迁移到另一台电脑**：在新电脑安装同版本或更新版本，首次启动后退出，再用旧数据库覆盖新数据库；或者使用桌面版的 --import-db 参数导入旧库（会先写入 backups\ 备份，再校验并替换）。
 
@@ -219,9 +229,11 @@ Remove-Item Env:HEPHAESTUS_ONEFILE
 - tests/test_api.py：笔记 CRUD、PATCH、旧 PUT、keyword/q 搜索、分类/收藏筛选、参数校验、/api/state、发布信息与下载跳转。
 - tests/test_desktop.py：桌面入口、数据目录、旧库导入、WebView2 检测、窗口启动参数。
 - tests/test_healthcheck.py：健康检查、端口冲突、后端生命周期和误报回归。
+- tests/test_v2_*.py：V2 API、AI 安全、人格、流式会话、停止/重开、空库 bootstrap、旧库不自动迁移。
+- tests/frontend/c3_chat_ui_verify.py：真实 WebView2 的 C3 AI 验收（Mock Provider）。
 - tests/test_installer.py：静默安装、快捷方式、启动、覆盖升级、卸载保留数据、重装读取旧数据。需要先构建 dist/Hephaestus 和 dist/installer/Hephaestus-Setup-<版本>.exe；缺少产物时自动跳过。
 
-V1.3.0 本机执行结果见 [docs/release-notes-1.3.0.md](docs/release-notes-1.3.0.md)。
+V2.0.0 本机执行结果见 [docs/release-notes-2.0.0.md](docs/release-notes-2.0.0.md)。
 
 ## 项目目录结构
 
@@ -234,10 +246,12 @@ app/
   release.py         # 版本、Release 资源名、下载地址（单一版本配置）
   routers/           # notes.py、state.py
   services/          # notes.py 业务逻辑
+  v2/                # V2 数据层、AI、迁移、bootstrap
 static/
   index.html         # 页面结构
   style.css          # 深色/浅色主题、固定外壳与内部滚动
   script.js          # 本地优先状态、编辑器、下载入口
+  chat.js            # AI 工作区、Markdown、SSE、Provider/人格
 desktop/
   main.py            # 桌面入口、窗口、关闭时保存
   server.py          # 本地服务、自动端口、健康检查
@@ -273,7 +287,7 @@ tools/
 可以手动迁移，但不要同时让两个实例写同一个数据库。迁移前先退出程序并备份。
 
 **Q：为什么整个页面不能滚动？**
-这是 V1.3.0 的桌面布局设计：顶栏和侧栏固定，笔记列表与编辑区分别内部滚动。鼠标在列表上滚动列表，在正文上滚动正文。
+这是 V2.0.0 延续的桌面布局设计：顶栏和侧栏固定，笔记列表与编辑区分别内部滚动。鼠标在列表上滚动列表，在正文上滚动正文。
 
 **Q：端口被占用怎么办？**
 桌面版会自动选择空闲端口；如果启动失败，日志会记录原因。Web 版可用 --port 指定其他端口。
@@ -283,6 +297,7 @@ tools/
 
 ## 版本更新记录
 
+- **V2.0.0**：将 C1、C1.1、C2、C3 合并到 main；新增 Windows AI 工作区、助手人格、桌面 capability token 桥接和 V2 数据层；全新空桌面库自动建立 V2 结构，旧库不自动迁移。
 - **V1.3.0**：固定桌面布局与内部滚动；新增 Web 页面 Windows 下载入口和 /api/release；完善 README、第三方声明、变更记录与发布材料。
 - **V1.2.1**：修复启动后健康检查误报，增加健康检查回归测试；安装包、便携版和单文件版同步更新。
 - **V1.2.0**：正式图标、WebView2 检测、版本资源、Inno Setup 安装包、便携版和单文件版。

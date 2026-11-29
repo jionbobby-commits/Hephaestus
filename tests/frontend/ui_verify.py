@@ -318,9 +318,22 @@ def run_ui(url: str, mode: str, phase: str, db: Path, proc_holder: dict[str, Any
             old_port = int(url.rsplit(":", 1)[1])
             stop_server(original_proc)
             step("server_stopped_for_failure", True)
+            # A refused connection resolves faster than the 0.2s wait_for poll,
+            # so record the actual Store.save() invocation synchronously.
+            js("""(() => {
+              window.__hephSaveStarted = false;
+              if (!window.__hephOrigSave) {
+                window.__hephOrigSave = window.HephaestusStore.save.bind(window.HephaestusStore);
+                window.HephaestusStore.save = (...args) => {
+                  window.__hephSaveStarted = true;
+                  return window.__hephOrigSave(...args);
+                };
+              }
+              return true;
+            })()""")
             set_value("#title", "B2 断网本地保留")
-            started = wait_for("HephaestusStore.saving === true", 8)
             failure_seen = wait_for("HephaestusStore.lastError != null && !HephaestusStore.saving", 30)
+            started = bool(js("Boolean(window.__hephSaveStarted)"))
             step("save_failure_started", started)
             step("save_failure_observed", failure_seen)
             record("after_save_failure")

@@ -2,6 +2,36 @@
 
 本项目遵循语义化版本号的主次修订思路；Windows 安装包、便携版和单文件版使用同一版本号。
 
+## V2.0.0 — 2026-11-29
+
+### 新增
+
+- 新增 V2 数据层与接口：/api/v2 笔记、标签、附件、设置、状态和 AI Provider 配置；B1 迁移工具支持校验、备份、演练和显式执行。
+- 新增 Windows AI 工作区：会话列表、创建、重命名、归档、删除、恢复、消息流式输出、停止、重新生成和重开恢复。
+- 新增助手人格设置：默认名「赫淮斯托斯」，支持专业/简洁/友好/学术/创意风格、自定义提示词、长度偏好、恢复默认与持久化；安全约束固定追加在人格之后。
+- 新增桌面 capability token 原生桥接：Token 仅在本机内存和 pywebview 桥中存在，不写入 localStorage、sessionStorage、URL 或日志。
+- 新增 Ollama 本地 Provider 与 OpenAI 兼容在线 Provider 适配层；在线 Provider 的密钥由系统密钥存储保管，不进入前端缓存、日志或 Git。
+- 新增 Markdown 渲染与 XSS 防护、代码高亮/复制、SSE 流式解析、断线重试、停止生成和部分内容保留。
+
+### 改进
+
+- 将 feat/v2-cross-platform 的 C1、C1.1、C2、C3 成果以 --no-ff 合并到 main，保留阶段开发历史。
+- 桌面端首次启动且数据库完全为空时，自动建立 V2 表结构和版本 1 迁移标记；已有笔记或 frontend_state 数据绝不自动迁移，继续走显式 B1 流程。
+- 版本号统一为 2.0.0：VERSION、desktop/__init__.py、app/release.py、build/version_info.txt、build/Hephaestus.spec、installer/Hephaestus.iss。
+- 新增 V2 UI 保存失败竞态的测试修复，以及空数据库 bootstrap 的数据安全测试。
+
+### 平台状态
+
+- Windows 桌面端 AI 功能已完成 C3 本机验收（Mock Provider + 真实 WebView2）。
+- macOS、Linux、Android、iOS 的 AI 原生桥接尚未完成；不要将这些平台描述为已支持桌面 AI。
+- 真实用户数据库的 B1 迁移尚未执行；本版本不自动迁移既有用户数据。
+- 未调用真实收费 AI API；在线 Provider 的实网计费调用仍需用户自行配置和验证。
+
+### 构建
+
+- Windows EXE 与安装包使用合并后的 main 重新构建；文件大小和 SHA256 见 docs/release-notes-2.0.0.md。
+- 安装包仍未做代码签名，Windows 可能显示未知发布者；请核对发布页面的 SHA256。
+
 ## V1.3.0 — 2026-11-22
 
 ### 新增

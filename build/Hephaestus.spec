@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""Hephaestus V1.3.0 Windows 桌面端 PyInstaller 配置。
+"""Hephaestus V2.0.0 Windows 桌面端 PyInstaller 配置。
 
 用法：
     python -m PyInstaller --noconfirm --clean build/Hephaestus.spec          # onedir
@@ -33,6 +33,7 @@ hiddenimports = [
     "webview.platforms.edgechromium",
     "webview.platforms.winforms",
     "clr_loader",
+    "app.v2.bootstrap",
 ]
 
 a = Analysis(
