@@ -1,6 +1,6 @@
 # Hephaestus V2.0 文档
 
-本目录保存 V2.0 跨平台升级的阶段文档。V2.0.0 已于 2026-11-29 发布；阶段 A、B1、B2、B3、C1、C1.1、C2 与 C3 已实现。C3 完成 AI 聊天工作台、可配置人格与 Windows 桌面桥接。V2.0.1 正在 feat/v2.0.1-stability 上做稳定性加固，尚未发布，也未修改真实用户数据库。
+本目录保存 V2.0 跨平台升级的阶段文档。V2.0.0 已于 2026-11-29 发布；阶段 A、B1、B2、B3、C1、C1.1、C2 与 C3 已实现。C3 完成 AI 聊天工作台、可配置人格与 Windows 桌面桥接。V2.0.1 已完成本机稳定性加固并合入本地 main（47c886d），因缺少 GitHub 凭据尚未推送，尚未发布，也未修改真实用户数据库。
 
 | 文档 | 内容 |
 |---|---|
@@ -34,7 +34,7 @@
 ## 当前状态
 
 - V2.0.0 稳定版：main 4e24b84，tag v2.0.0；GitHub Release 包含安装包、便携版、单文件版和 SHA256SUMS。
-- V2.0.1 开发分支：feat/v2.0.1-stability，基于 main 4e24b84；只做稳定性、安全和文档，不改变产品范围。本机验证完成，main 合并与推送结果见阶段报告。
+- V2.0.1：本地 main 47c886d（功能提交 b0a30cd），基于 4e24b84；只做稳定性、安全和文档，不改变产品范围。本机验证完成；远程 main 仍为 4e24b84，推送因本机缺少 GitHub 凭据未完成，详见阶段报告。
 - V2.0.0 基线测试：159 项 Python 测试，Windows 158 passed + 1 skipped；前端 DataPort Node 8 项、聊天 Node 5 项、移动端契约 6 项，tsc --noEmit 通过。
 - V2.0.1 本机完整测试：pytest 191 passed、1 skipped（非 Windows 分支的 DPAPI 用例）、1 个既有 Starlette 弃用警告；Node 前端 15 项、移动端契约 6 项、tsc --noEmit 与 compileall 通过。
 - V2.0.1 专项测试：AI 聊天 tests/test_v2_ai_chat.py 39 项（含 1200 段长流式输出）；数据库备份 9 项；安全头 4 项；Windows 稳定性 6 项；数据库连接/锁/性能基线已完成，无无界增长。完整数字见阶段报告。
