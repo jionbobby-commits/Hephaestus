@@ -10,7 +10,7 @@ import logging
 import threading
 import weakref
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable, Iterator
 
 from sqlalchemy.orm import Session
@@ -38,7 +38,16 @@ MAX_CONTEXT_CHARS = 24_000
 MAX_CONTEXT_MESSAGES = 30
 
 # Process-wide registries shared by every request-scoped ChatService instance.
-_SHARED_LOCKS: dict[str, threading.Lock] = {}
+# A lock registry entry is reference-counted by the turns that reserved or
+# acquired it. The last release removes the entry, so deleting conversations no
+# longer leaves one Lock per conversation alive for the whole process lifetime.
+@dataclass
+class _LockEntry:
+    lock: threading.Lock
+    refs: int = 0
+
+
+_SHARED_LOCKS: dict[str, _LockEntry] = {}
 _SHARED_LOCKS_GUARD = threading.Lock()
 _SHARED_ACTIVE: dict[str, tuple[str, threading.Event]] = {}
 _SHARED_ACTIVE_GUARD = threading.Lock()
@@ -54,6 +63,11 @@ class _Turn:
     system_prompt: str | None
     lock: threading.Lock
     idempotent: bool = False
+    # A stream can release twice (generator finally + weakref finalizer) and
+    # both may run on different threads. Guard the release so the reference
+    # count is decremented exactly once.
+    release_guard: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    released: bool = field(default=False, repr=False)
 
 
 class ChatService:
@@ -109,6 +123,9 @@ class ChatService:
 
     def delete_conversation(self, conversation_id: str) -> None:
         self.port.delete_conversation(conversation_id)
+        # The lock may still be held by an in-flight generation. In that case
+        # the turn's final release performs the cleanup instead.
+        self._retire_lock(conversation_id)
 
     # ---------- send / regenerate ----------
 
@@ -172,14 +189,7 @@ class ChatService:
     # ---------- turn setup ----------
 
     def _begin_send(self, conversation_id: str, payload: SendMessageRequest) -> _Turn:
-        lock = self._lock_for(conversation_id)
-        if not lock.acquire(blocking=False):
-            raise AIError(
-                "conversation_busy",
-                "该对话正在生成回复，请等待完成或先停止生成",
-                status_code=409,
-                retryable=True,
-            )
+        lock = self._acquire_or_busy(conversation_id)
         try:
             conversation = self.port.get_conversation(conversation_id)
             if conversation.archived_at:
@@ -244,18 +254,11 @@ class ChatService:
                 lock=lock,
             )
         except Exception:
-            lock.release()
+            self._release_lock(conversation_id, lock)
             raise
 
     def _begin_regenerate(self, conversation_id: str, message_id: str) -> _Turn:
-        lock = self._lock_for(conversation_id)
-        if not lock.acquire(blocking=False):
-            raise AIError(
-                "conversation_busy",
-                "该对话正在生成回复，请等待完成或先停止生成",
-                status_code=409,
-                retryable=True,
-            )
+        lock = self._acquire_or_busy(conversation_id)
         try:
             conversation = self.port.get_conversation(conversation_id)
             if conversation.archived_at:
@@ -288,7 +291,7 @@ class ChatService:
                 lock=lock,
             )
         except Exception:
-            lock.release()
+            self._release_lock(conversation_id, lock)
             raise
 
     def _resolve(self, conversation: ConversationRead):
@@ -471,6 +474,12 @@ class ChatService:
                             usage=usage,
                         )
                         yield _sse({"type": "done", "reply": reply.model_dump(mode="json")})
+                    except NotFoundError:
+                        # The conversation was deleted while the provider was
+                        # still streaming. There is no row left to update, and
+                        # the client has already lost the conversation, so end
+                        # the stream quietly instead of surfacing a write error.
+                        return
                     except AIError as exc:
                         assistant = port.update_message(
                             assistant.id,
@@ -487,9 +496,12 @@ class ChatService:
                             }
                         )
                     except GeneratorExit:
-                        port.update_message(
-                            assistant.id, content="".join(content), status="stopped"
-                        )
+                        try:
+                            port.update_message(
+                                assistant.id, content="".join(content), status="stopped"
+                            )
+                        except NotFoundError:
+                            pass
                         raise
                     except Exception as exc:  # noqa: BLE001
                         logger.exception(
@@ -521,6 +533,9 @@ class ChatService:
                         )
                     finally:
                         self._unregister(turn)
+            except NotFoundError:
+                # Deleted before the stream emitted its first event.
+                return
             finally:
                 self._release(turn)
 
@@ -560,13 +575,67 @@ class ChatService:
 
     # ---------- active generation registry ----------
 
-    def _lock_for(self, conversation_id: str) -> threading.Lock:
+    def _reserve_lock(self, conversation_id: str) -> _LockEntry:
+        """Reserve a reference to the conversation lock before acquiring it.
+
+        Reserving first closes the race where a concurrent delete could remove
+        the registry entry between lookup and acquire, leaving a new caller on a
+        stale Lock object.
+        """
         with self._locks_guard:
-            lock = self._locks.get(conversation_id)
-            if lock is None:
-                lock = threading.Lock()
-                self._locks[conversation_id] = lock
-            return lock
+            entry = self._locks.get(conversation_id)
+            if entry is None:
+                entry = _LockEntry(lock=threading.Lock())
+                self._locks[conversation_id] = entry
+            entry.refs += 1
+            return entry
+
+    def _acquire_or_busy(self, conversation_id: str) -> threading.Lock:
+        entry = self._reserve_lock(conversation_id)
+        if not entry.lock.acquire(blocking=False):
+            # Never call release() here: an unowned primitive Lock would unlock
+            # the generation that currently owns it.
+            self._drop_reservation(conversation_id, entry)
+            raise AIError(
+                "conversation_busy",
+                "该对话正在生成回复，请等待完成或先停止生成",
+                status_code=409,
+                retryable=True,
+            )
+        return entry.lock
+
+    def _drop_reservation(self, conversation_id: str, entry: _LockEntry) -> None:
+        with self._locks_guard:
+            current = self._locks.get(conversation_id)
+            if current is not entry:
+                return
+            entry.refs -= 1
+            if entry.refs <= 0:
+                self._locks.pop(conversation_id, None)
+
+    def _release_lock(self, conversation_id: str, lock: threading.Lock) -> None:
+        # Release before decrementing: the registry entry must not disappear
+        # while the primitive lock is still held, or a new caller could create
+        # a second lock for the same conversation and run concurrently.
+        try:
+            lock.release()
+        except RuntimeError:
+            pass
+        with self._locks_guard:
+            entry = self._locks.get(conversation_id)
+            if entry is None or entry.lock is not lock:
+                return
+            entry.refs -= 1
+            if entry.refs <= 0:
+                self._locks.pop(conversation_id, None)
+
+    def _retire_lock(self, conversation_id: str) -> None:
+        with self._locks_guard:
+            entry = self._locks.get(conversation_id)
+            if entry is None:
+                return
+            if entry.refs <= 0 and not entry.lock.locked():
+                self._locks.pop(conversation_id, None)
 
     def _register(self, turn: _Turn) -> threading.Event:
         event = threading.Event()
@@ -588,10 +657,11 @@ class ChatService:
             return set(self._active.keys())
 
     def _release(self, turn: _Turn) -> None:
-        try:
-            turn.lock.release()
-        except RuntimeError:
-            pass
+        with turn.release_guard:
+            if turn.released:
+                return
+            turn.released = True
+        self._release_lock(turn.conversation_id, turn.lock)
 
     @contextmanager
     def _port_scope(self):

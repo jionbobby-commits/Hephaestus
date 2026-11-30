@@ -126,6 +126,39 @@ def _create(client: TestClient, **overrides) -> dict:
     return response.json()
 
 
+class _BrokenSecretStore:
+    """A secret backend that is unavailable for every operation."""
+
+    def has(self, ref: str) -> bool:
+        raise SecretStoreError("store unavailable")
+
+    def get(self, ref: str) -> str | None:
+        raise SecretStoreError("store unavailable")
+
+    def set(self, ref: str, secret: str) -> None:
+        raise SecretStoreError("store unavailable")
+
+    def delete(self, ref: str) -> None:
+        raise SecretStoreError("store unavailable")
+
+
+def test_secret_store_failure_returns_503_without_echoing_key(ai_client):
+    client, store, _transport = ai_client
+    secret = "sk-secret-store-failure-12345678"
+    app.dependency_overrides[get_ai_secret_store] = lambda: _BrokenSecretStore()
+    try:
+        response = client.post(
+            "/api/v2/ai/providers", json=_payload(api_key=secret)
+        )
+        assert response.status_code == 503, response.text
+        payload = response.json()
+        assert payload["error"]["code"] == "secret_store_unavailable"
+        assert payload["error"]["retryable"] is False
+        assert secret not in response.text
+    finally:
+        app.dependency_overrides[get_ai_secret_store] = lambda: store
+
+
 # ---------- Host / Origin / body boundary ----------
 
 

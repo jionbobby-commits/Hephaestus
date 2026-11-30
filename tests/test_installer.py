@@ -34,9 +34,24 @@ VERSION = (PROJECT_ROOT / "VERSION").read_text(encoding="utf-8").strip()
 ONEDIR_EXE = PROJECT_ROOT / "dist" / "Hephaestus" / "Hephaestus.exe"
 INSTALLER = PROJECT_ROOT / "dist" / "installer" / f"Hephaestus-Setup-{VERSION}.exe"
 REAL_DB = Path(os.environ.get("LOCALAPPDATA", "")) / "Hephaestus" / "hephaestus.db"
-START_MENU_DIR = (
-    Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
-)
+def _resolve_start_menu_dir() -> Path:
+    """解析当前用户的开始菜单 Programs 目录。
+
+    不能只依赖 %APPDATA%：精简环境或测试运行器可能没有设置该变量，
+    而 Inno Setup 使用 Windows Shell API 写入快捷方式。这里优先调用
+    SHGetFolderPathW(CSIDL_PROGRAMS)，失败时才退回环境变量。
+    """
+    if os.name == "nt":
+        import ctypes
+
+        buffer = ctypes.create_unicode_buffer(260)
+        result = ctypes.windll.shell32.SHGetFolderPathW(None, 2, None, 0, buffer)
+        if result == 0 and buffer.value:
+            return Path(buffer.value)
+    return Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+
+
+START_MENU_DIR = _resolve_start_menu_dir()
 
 pytestmark = pytest.mark.skipif(
     not INSTALLER.is_file() or not ONEDIR_EXE.is_file(),
@@ -135,8 +150,28 @@ def _note_titles(base_url: str, keyword: str) -> list[str]:
         return [item["title"] for item in response.json()["items"]]
 
 
+def _shortcuts() -> list[Path]:
+    return list(START_MENU_DIR.rglob("Hephaestus.lnk")) if START_MENU_DIR.is_dir() else []
+
+
+def _wait_for_shortcuts(present: bool, timeout: float = 15.0) -> list[Path]:
+    """等待安装/卸载产生的开始菜单快捷方式落盘。
+
+    Inno Setup 在静默模式下会先返回进程，再异步完成 Shell 快捷方式写入；
+    立即断言会形成竞态，因此这里做有上限的轮询，而不是固定 sleep。
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        found = _shortcuts()
+        if bool(found) is present:
+            return found
+        if time.monotonic() >= deadline:
+            return found
+        time.sleep(0.2)
+
+
 def _assert_shortcut_removed() -> None:
-    leftovers = list(START_MENU_DIR.rglob("Hephaestus.lnk")) if START_MENU_DIR.is_dir() else []
+    leftovers = _wait_for_shortcuts(False)
     assert leftovers == [], f"卸载后仍存在开始菜单快捷方式: {leftovers}"
 
 
@@ -152,7 +187,7 @@ def test_first_install_launch_and_shortcut(tmp_path: Path) -> None:
     assert (target / "docs" / "windows-desktop.md").is_file()
     assert (target / "VERSION").read_text(encoding="utf-8").strip() == VERSION
 
-    shortcuts = list(START_MENU_DIR.rglob("Hephaestus.lnk"))
+    shortcuts = _wait_for_shortcuts(True)
     assert shortcuts, "首次安装后没有创建开始菜单快捷方式"
 
     process, payload = _start_app(target / "Hephaestus.exe", data_dir)

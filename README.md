@@ -4,6 +4,8 @@
 
 Hephaestus（赫淮斯托斯）是一个使用 Python、FastAPI、SQLite 和 pywebview 构建的本地笔记项目。它提供浏览器中的 Web 版，也提供无需浏览器、双击即用的 Windows 桌面版；V2.0.0 在 Windows 桌面端加入 AI 工作区、助手人格和本地 AI 会话。笔记、标签和界面状态默认写入本机 SQLite 数据库，不上传云端。
 
+> **当前稳定版仍是 V2.0.0。** 开发分支 `feat/v2.0.1-stability` 正在做 V2.0.1 稳定性加固（会话锁生命周期、CSP、AI 流式异常恢复、数据库备份/恢复、Windows 长跑），尚未发布，也不改动 V2.0.0 的 Release 资产。加固范围见 [CHANGELOG.md](CHANGELOG.md) 的“V2.0.1 — 开发中”。
+
 [![Tests](https://github.com/jionbobby-commits/Hephaestus/actions/workflows/tests.yml/badge.svg)](https://github.com/jionbobby-commits/Hephaestus/actions/workflows/tests.yml)
 [![Version](https://img.shields.io/badge/version-2.0.0-1f7a4a)](https://github.com/jionbobby-commits/Hephaestus/releases)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB)](https://www.python.org/)
@@ -38,6 +40,8 @@ Hephaestus（赫淮斯托斯）是一个使用 Python、FastAPI、SQLite 和 pyw
 - **Windows AI 工作区**：本机 Ollama 或在线 Provider；流式输出、停止、重新生成、会话恢复、助手人格。
 - **可离线使用**：安装桌面版后无需浏览器和网络；首次安装只需要系统具备 WebView2 Runtime。
 - **可验证的构建**：提供 Inno Setup 安装包、便携版 ZIP、单文件 EXE 和 SHA256 校验值。
+- **安全加固**：应用页面使用严格 CSP（禁止内联脚本和 eval）、同源连接和浏览器安全响应头；AI Markdown 只允许 http/https/mailto/页内锚点链接。
+- **可恢复的数据**：内置 SQLite 在线备份、完整性校验和恢复前自动安全副本；恢复失败不会破坏现有数据库。
 
 ## 下载 Windows 桌面版
 
@@ -160,17 +164,35 @@ PyInstaller 打包为 onedir / onefile；Inno Setup 生成安装包
 - 日志只记录启动、端口、健康检查和错误信息，不记录笔记正文或密钥。
 - 桌面版只监听 127.0.0.1，不对外网开放。
 - 当前版本是**单用户、单工作区**设计，没有登录、权限和多用户隔离。不要直接部署到公网。
+- 应用页面启用严格 CSP：`script-src 'self'`、`connect-src 'self'`、`object-src 'none'`、`frame-ancestors 'none'`，不使用 `unsafe-eval`；仅保留 `style-src 'unsafe-inline'` 以兼容现有界面样式属性。
+- 同时发送 `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`、`Permissions-Policy` 和同源隔离头。
+- 安全模型、CSP 取舍、AI SSRF 防护和漏洞报告方式见 [docs/SECURITY.md](docs/SECURITY.md)。
 - 安装包不包含数据库、个人笔记、日志、密钥或开发环境文件。
 
 ## 备份、迁移与恢复
 
-**备份**
+**手动备份**
 
 1. 退出 Hephaestus（关闭窗口，等待程序退出）。
 2. 复制 %LOCALAPPDATA%\Hephaestus\hephaestus.db 到安全位置，文件名可加上日期。
 3. 如需连同配置和日志一起备份，复制整个 %LOCALAPPDATA%\Hephaestus 目录。
 
-**恢复**
+**命令行备份与恢复（推荐）**
+
+```powershell
+# 备份：默认写入数据库同级的 backups\，先校验源库，再生成带时间戳的副本
+python -m app.v2.backup backup "$env:LOCALAPPDATA\Hephaestus\hephaestus.db"
+
+# 校验任意 SQLite 文件
+python -m app.v2.backup verify "$env:LOCALAPPDATA\Hephaestus\backups\hephaestus-20261130-120000.db"
+
+# 恢复：恢复前自动把当前库另存为 pre-restore-<时间>.db；失败不动当前库
+python -m app.v2.backup restore "$env:LOCALAPPDATA\Hephaestus\backups\hephaestus-20261130-120000.db" "$env:LOCALAPPDATA\Hephaestus\hephaestus.db"
+```
+
+备份使用 SQLite 在线备份 API，先写 `.partial`、`fsync`、`PRAGMA integrity_check`，通过后才原子替换为正式文件名。恢复会先校验备份，再复制当前库做安全副本，然后在目标目录写临时文件、校验、原子替换；中途失败时目标库保持原样。备份目录可用 `HEPHAESTUS_BACKUP_DIR` 覆盖。
+
+**手动恢复**
 
 1. 退出 Hephaestus。
 2. 先把当前数据库另存一份，避免恢复失败时丢失现有数据。
@@ -203,6 +225,8 @@ python -m uvicorn app.main:app --reload
 
 桌面版数据目录可通过 --data-dir 或 HEPHAESTUS_DATA_DIR 覆盖；--check-runtime 可检测 WebView2，--self-test 可输出 JSON 自检报告。详见 [docs/windows-desktop.md](docs/windows-desktop.md)。
 
+完整的依赖、启动、前端测试、Windows 构建和分支流程见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
+
 构建 Windows 产物：
 
 ```powershell
@@ -222,6 +246,15 @@ Remove-Item Env:HEPHAESTUS_ONEFILE
 
 ```powershell
 .venv\Scripts\python.exe -m pytest -q
+
+# 前端聊天 Markdown/SSE 单元测试（需要 Node.js 18+）
+node tests/frontend/chat.test.cjs
+node tests/frontend/dataport.test.cjs
+
+# 移动端 DataPort 契约测试与 TypeScript 类型检查
+cd mobile
+node --experimental-strip-types --experimental-sqlite --test tests/contract.test.ts
+npx tsc --noEmit
 ```
 
 测试分为：
@@ -232,6 +265,12 @@ Remove-Item Env:HEPHAESTUS_ONEFILE
 - tests/test_v2_*.py：V2 API、AI 安全、人格、流式会话、停止/重开、空库 bootstrap、旧库不自动迁移。
 - tests/frontend/c3_chat_ui_verify.py：真实 WebView2 的 C3 AI 验收（Mock Provider）。
 - tests/test_installer.py：静默安装、快捷方式、启动、覆盖升级、卸载保留数据、重装读取旧数据。需要先构建 dist/Hephaestus 和 dist/installer/Hephaestus-Setup-<版本>.exe；缺少产物时自动跳过。
+- tests/test_security_headers.py：应用页面严格 CSP、`/docs` 的受限策略和浏览器安全头。
+- tests/test_v2_backup.py：在线备份、完整性校验、安全副本、损坏备份拒绝、恢复失败保留原库、磁盘写满/占用分类。
+- tests/test_v2_ai_chat.py：锁生命周期、客户端断线、停止后重发、生成中删除会话、Provider 坏响应、1200 段长流式输出完整性。
+- tests/test_windows_stability.py：真实 headless 子进程反复启停、损坏/锁定数据库、数据目录不可用、端口释放和启动失败 JSON。
+
+V2.0.1 本机结果：pytest 191 passed、1 skipped（非 Windows 分支的 DPAPI 用例），Node 前端 15 项、移动端契约 6 项、tsc 与 compileall 通过。跳过项不是用删除或跳过测试制造的通过。
 
 V2.0.0 本机执行结果见 [docs/release-notes-2.0.0.md](docs/release-notes-2.0.0.md)。
 
@@ -244,9 +283,10 @@ app/
   models.py          # Note / FrontendState 模型
   schemas.py         # Pydantic 请求/响应模型
   release.py         # 版本、Release 资源名、下载地址（单一版本配置）
+  security_headers.py # CSP 与浏览器安全响应头
   routers/           # notes.py、state.py
   services/          # notes.py 业务逻辑
-  v2/                # V2 数据层、AI、迁移、bootstrap
+  v2/                # V2 数据层、AI、迁移、bootstrap、backup.py
 static/
   index.html         # 页面结构
   style.css          # 深色/浅色主题、固定外壳与内部滚动
@@ -269,6 +309,10 @@ installer/
   ChineseSimplified.isl
 tests/
 docs/
+  SECURITY.md        # 安全模型、CSP、AI 防护与报告方式
+  DEVELOPMENT.md     # 依赖、测试、构建与分支流程
+  ROADMAP.md         # 已完成、进行中、后续与明确不支持
+  reports/            # 阶段性验证报告
 tools/
 ```
 
@@ -289,6 +333,9 @@ tools/
 **Q：为什么整个页面不能滚动？**
 这是 V2.0.0 延续的桌面布局设计：顶栏和侧栏固定，笔记列表与编辑区分别内部滚动。鼠标在列表上滚动列表，在正文上滚动正文。
 
+**Q：启动时提示数据库无法识别或数据库被占用？**
+不要删除原数据库。先退出所有 Hephaestus 实例，再检查 %LOCALAPPDATA%\Hephaestus\backups 中是否有可用备份；恢复命令见“数据库备份与恢复”。数据库被其他进程占用时，接口会返回 503 和 database_locked，稍后重试即可。
+
 **Q：端口被占用怎么办？**
 桌面版会自动选择空闲端口；如果启动失败，日志会记录原因。Web 版可用 --port 指定其他端口。
 
@@ -297,6 +344,7 @@ tools/
 
 ## 版本更新记录
 
+- **V2.0.1（开发中，未发布）**：会话锁引用计数与回收、应用 CSP/安全响应头、AI 流式断线与生成中删除会话修复、SQLite 备份/校验/恢复模块、数据库 503 错误边界、桌面启动预检、Windows 稳定性与性能基线测试。版本号和 Release 资产仍保持 V2.0.0，待验收后再发布。
 - **V2.0.0**：将 C1、C1.1、C2、C3 合并到 main；新增 Windows AI 工作区、助手人格、桌面 capability token 桥接和 V2 数据层；全新空桌面库自动建立 V2 结构，旧库不自动迁移。
 - **V1.3.0**：固定桌面布局与内部滚动；新增 Web 页面 Windows 下载入口和 /api/release；完善 README、第三方声明、变更记录与发布材料。
 - **V1.2.1**：修复启动后健康检查误报，增加健康检查回归测试；安装包、便携版和单文件版同步更新。

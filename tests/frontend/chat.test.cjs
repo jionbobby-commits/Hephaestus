@@ -73,6 +73,36 @@ test('markdown escapes raw HTML, blocks javascript: links and neutralizes fences
   assert.ok(fenced.includes('data-code='));
 });
 
+test('markdown blocks data, protocol-relative and encoded javascript URLs', () => {
+  for (const target of [
+    'javascript:alert(1)',
+    'JaVaScRiPt:alert(1)',
+    'data:text/html,<script>alert(1)</script>',
+    'vbscript:msgbox(1)',
+    '//evil.example/path',
+  ]) {
+    const html = chat.renderMarkdown('[链接](' + target + ')');
+    assert.ok(!html.includes('href='), target);
+    assert.ok(!html.includes('javascript:'), target);
+    assert.ok(html.includes('链接'));
+  }
+
+  const mail = chat.renderMarkdown('[邮件](mailto:a@example.com)');
+  assert.ok(mail.includes('href="mailto:a@example.com"'));
+
+  const anchor = chat.renderMarkdown('[章节](#section-1)');
+  assert.ok(anchor.includes('href="#section-1"'));
+});
+
+test('markdown escapes attribute-breaking and event-handler payloads', () => {
+  const html = chat.renderMarkdown(
+    '[x](https://example.com/" onmouseover="alert(1)) <svg/onload=alert(1)>',
+  );
+  assert.ok(!html.includes('onmouseover="alert(1)"'));
+  assert.ok(!html.includes('<svg'));
+  assert.ok(html.includes('&quot;'));
+  assert.ok(html.includes('&lt;svg'));
+});
 test('chat reducer replaces optimistic messages and preserves stopped content', () => {
   let messages = [
     { id: 'local-u', role: 'user', content: '你好', clientId: 'c-1', optimistic: true },
