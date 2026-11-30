@@ -1,6 +1,6 @@
 # Hephaestus V2.0 文档
 
-本目录保存 V2.0 跨平台升级的阶段文档。阶段 A、B1、B2、B3、C1、C1.1、C2 与 C3 已实现并等待验收；C3 完成 AI 聊天工作台、可配置人格与 Windows 桌面桥接。真实库尚未迁移；RAG、语音、附件送入模型、正式安装包与移动端原生 AI 桥接尚未开始。
+本目录保存 V2.0 跨平台升级的阶段文档。V2.0.0 已于 2026-11-29 发布；阶段 A、B1、B2、B3、C1、C1.1、C2 与 C3 已实现。C3 完成 AI 聊天工作台、可配置人格与 Windows 桌面桥接。V2.0.1 正在 feat/v2.0.1-stability 上做稳定性加固，尚未发布，也未修改真实用户数据库。
 
 | 文档 | 内容 |
 |---|---|
@@ -33,24 +33,29 @@
 
 ## 当前状态
 
-- 分支：`feat/v2-cross-platform`
-- 基线：`main` / `82045834f4ff2d864a2ead14d5f423d734fe9b4d`
-- 现有测试：159 项；Windows 158 passed + 1 skipped（1 warning：Starlette httpx/TestClient 弃用提示）
-- 其中 B1 新增 14 项 Python 测试；B2 新增 10 项 Python 测试；B3 新增 4 项迁移测试（8 项迁移测试总计）；C1 新增 16 项 AI 测试；C1.1 新增 25 项 AI 安全测试；C2 新增 23 项对话测试；C3 新增 7 项 Python 测试
-- 前端 DataPort Node 测试：8 passed；C3 聊天前端 Node 测试：5 passed；移动端 6 项 Node 契约测试；tsc --noEmit 通过
-- 真实用户数据：`frontend_state` 1 行（7 条笔记、4 个标签）；`notes` 表 0 行
-- 真实库 SHA256 仍为 e16595...；未执行真实迁移、未修改用户数据、未构建任何新平台安装包
-- B1 已在独立副本上完成迁移、完整性、幂等、备份恢复演练
-- B2 已完成四种数据状态、单写入源、冲突与断网保存、刷新/重开、重复提交、初始化失败恢复的真实窗口验证
-- B3 已完成真实数据只读盘点、独立备份、副本迁移、逐字段校验、幂等、失败恢复、回滚演练和迁移副本的真实 UI 验收
-- C1 已完成统一 AI Provider 抽象、Ollama/OpenAI 兼容适配器、密钥托管、SSRF 防护、/api/v2/ai/* 与 16 项测试；未实现聊天 UI 与模型自动读取笔记
-- C1.1 已完成 Host/Origin 边界、DNS pinning、CGNAT/IPv4-mapped SSRF 修复、422 密钥回显修复、跨进程密钥锁、请求体/并发限制与 25 项安全测试
-- C2 已完成本机 Capability Token、Conversation/Message 契约、Python/移动 DataPort、流式/停止/重新生成、对话 API 与 23 项对话测试；Web 浏览器无法安全取得 token，因此 Web 端 AI 默认不可用
-- C3 已完成 AI 聊天工作台、可配置人格、Windows pywebview 桥接与真实 WebView2 验收；会话管理含归档，聊天支持流式、停止、重新生成、错误重试与 Markdown 安全渲染
-- **真实库未迁移**；B3.4 迁移预案未执行，C1/C1.1/C2/C3 均未修改真实库；C3 真实库 SHA256 与验收前一致
+- V2.0.0 稳定版：main 4e24b84，tag v2.0.0；GitHub Release 包含安装包、便携版、单文件版和 SHA256SUMS。
+- V2.0.1 开发分支：feat/v2.0.1-stability，基于 main 4e24b84；只做稳定性、安全和文档，不改变产品范围。本机验证完成，main 合并与推送结果见阶段报告。
+- V2.0.0 基线测试：159 项 Python 测试，Windows 158 passed + 1 skipped；前端 DataPort Node 8 项、聊天 Node 5 项、移动端契约 6 项，tsc --noEmit 通过。
+- V2.0.1 本机完整测试：pytest 191 passed、1 skipped（非 Windows 分支的 DPAPI 用例）、1 个既有 Starlette 弃用警告；Node 前端 15 项、移动端契约 6 项、tsc --noEmit 与 compileall 通过。
+- V2.0.1 专项测试：AI 聊天 tests/test_v2_ai_chat.py 39 项（含 1200 段长流式输出）；数据库备份 9 项；安全头 4 项；Windows 稳定性 6 项；数据库连接/锁/性能基线已完成，无无界增长。完整数字见阶段报告。
+- V2.0.1 加固内容：会话锁引用计数与删除回收；CSP 和浏览器安全头；Markdown 链接白名单与原始 HTML 转义；SSE 断开/停止/生成中删除/异常 Provider 处理；SQLite 在线备份、校验、恢复前安全副本和原子替换；数据库 503 错误边界与桌面启动预检。
+- 真实用户数据：frontend_state 1 行（7 条笔记、4 个标签）；notes 表 0 行；真实库 SHA256 仍为 e16595...，未执行真实迁移、未修改用户数据。
+- B1 已在独立副本上完成迁移、完整性、幂等、备份恢复演练；B3 已完成真实数据只读盘点、副本迁移、逐字段校验、回滚演练和迁移副本 UI 验收。
+- C1/C1.1 已完成 Provider 抽象、Ollama/OpenAI 兼容适配器、密钥托管、SSRF 与 Host/Origin 边界；C2 已完成 Capability Token、Conversation/Message 契约、流式/停止/重新生成和对话 API；C3 已完成 AI 聊天工作台、人格和 Windows pywebview 桥接。
+- Web 浏览器无法安全取得能力令牌，因此 Web 端 AI 默认不可用；桌面端通过原生桥接使用。
+- **真实库未迁移**；B3.4 迁移预案未执行，C1/C1.1/C2/C3 均未修改真实库。
+
+## 平台与不在范围
+
+- Windows 10/11 x64 桌面端：已完成源码、打包、安装包和 C3 AI 工作区本机验收。
+- macOS、Linux：桌面封装尚未构建和验收；现有代码未声明支持。
+- Android/iOS：只有 DataPort 契约和测试，没有原生应用或原生 AI 桥接。
+- 云同步、账号、多用户协作、远程访问不在当前范围；传统笔记 API 没有身份认证。
+- 自动更新、代码签名和干净 Windows 虚拟机验收仍未完成。
 
 ## 待确认
 
 1. 是否授权执行真实库迁移，并确定迁移窗口、操作人与备份位置。
-2. 是否接受 B3 已知限制（无独立冲突中心、5MB 配额、多标签页、未做断电/磁盘写满测试）。
+2. 是否接受 B3 已知限制（无独立冲突中心、5MB 配额、多标签页、未做断电/磁盘写满物理测试）。
 3. 是否提供 macOS/Xcode/Apple 签名、Linux、Android 构建环境（阶段 G）。
+4. V2.0.1 合并到 main 后是否发布补丁 Release；发布前必须通过完整测试和安装包/升级验证。

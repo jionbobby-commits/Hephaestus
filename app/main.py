@@ -8,10 +8,12 @@ from fastapi.exception_handlers import http_exception_handler as default_http_ex
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy.exc import OperationalError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.database import create_db
 from app.release import VERSION, release_info
+from app.security_headers import SecurityHeadersMiddleware
 from app.routers import notes, state
 from app.v2.ai.capability import ensure_capability_token
 from app.v2.ai.middleware import AISecurityMiddleware
@@ -61,6 +63,64 @@ _AI_ERROR_CODES = {
 }
 
 
+def _database_error(exc: OperationalError) -> tuple[str, str, bool]:
+    """Translate SQLAlchemy/SQLite failures into a stable, user-safe response."""
+    text = str(exc).lower()
+    if "locked" in text or "busy" in text:
+        return (
+            "database_locked",
+            "数据库暂时被占用，请关闭其他 Hephaestus 窗口或稍后重试。",
+            True,
+        )
+    if "readonly" in text or "read-only" in text or "unable to open" in text:
+        return (
+            "database_unavailable",
+            "数据库无法写入，请检查数据目录权限或磁盘空间。",
+            True,
+        )
+    if "disk i/o" in text or "full" in text:
+        return (
+            "disk_io_error",
+            "写入数据库失败，请检查磁盘空间后重试。",
+            True,
+        )
+    return (
+        "database_error",
+        "数据库操作失败，请稍后重试；原始数据库文件未被删除。",
+        True,
+    )
+
+
+@app.exception_handler(OperationalError)
+async def database_exception_handler(request, exc: OperationalError):
+    code, message, retryable = _database_error(exc)
+    # Do not log the exception text: SQLAlchemy includes the SQL statement and
+    # bound parameters, which may contain note titles or content.
+    logging.getLogger("hephaestus").warning(
+        "数据库操作失败: code=%s path=%s error_type=%s",
+        code,
+        request.url.path,
+        type(exc).__name__,
+    )
+    if request.url.path.startswith("/api/v2/ai"):
+        content = {
+            "error": {
+                "code": code,
+                "message": message,
+                "provider_id": None,
+                "retryable": retryable,
+                "details": {},
+            }
+        }
+    else:
+        content = {"error": code, "message": message, "retryable": retryable}
+    return JSONResponse(
+        status_code=503,
+        content=content,
+        headers={"Retry-After": "2"},
+    )
+
+
 @app.exception_handler(StarletteHTTPException)
 async def ai_http_exception_handler(request, exc: StarletteHTTPException):
     """Keep dependency/framework errors on AI routes in the same envelope."""
@@ -82,6 +142,10 @@ async def ai_http_exception_handler(request, exc: StarletteHTTPException):
     )
 # Local-only boundary for AI routes: Host/Origin validation and a body cap.
 app.add_middleware(AISecurityMiddleware)
+# Strict CSP and browser hardening for every response. Added last so it wraps
+# the AI boundary as well (Starlette treats the most recently added middleware
+# as the outermost layer).
+app.add_middleware(SecurityHeadersMiddleware)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 app.include_router(notes.router)
 app.include_router(state.router)

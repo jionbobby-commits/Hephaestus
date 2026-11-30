@@ -20,6 +20,7 @@ from app.v2.ai.capability import (
     current_token,
     reset_for_tests,
 )
+from app.v2.ai import chat as chat_module
 from app.v2.ai.chat import ChatService
 from app.v2.ai.errors import AIError
 from app.v2.ai.secrets import InMemorySecretStore
@@ -29,7 +30,7 @@ from app.v2.ai.transport import (
     HttpResponseStream,
     TransportConnectionError,
 )
-from app.v2.contracts import SendMessageRequest
+from app.v2.contracts import ConversationCreate, SendMessageRequest
 from app.v2.dataport import SqlAlchemyDataPort
 from app.v2.db import configure_sqlite, create_v2_db, get_v2_session
 from app.v2.models import MessageV2
@@ -323,6 +324,28 @@ def test_streaming_sse_events(chat_env):
     assert done["reply"]["assistant_message"]["status"] == "complete"
 
 
+def test_long_stream_preserves_every_chunk_and_releases_lock(chat_env):
+    env = chat_env
+    chunks = [f"[{index:04d}]" for index in range(1200)]
+    env["transport"].route_stream(_sse(chunks))
+    response = _send(
+        env["client"], env["conversation"]["id"], "长流式输出", stream=True
+    )
+    assert response.status_code == 200
+    kinds = _sse_types(response.text)
+    assert kinds[0] == "start"
+    assert kinds.count("delta") == len(chunks)
+    assert kinds[-1] == "done"
+    done = [
+        json.loads(line[6:])
+        for line in response.text.splitlines()
+        if line.startswith("data: ") and '"done"' in line
+    ][-1]
+    assert done["reply"]["assistant_message"]["content"] == "".join(chunks)
+    assert done["reply"]["assistant_message"]["status"] == "complete"
+    assert env["conversation"]["id"] not in chat_module._SHARED_LOCKS
+
+
 def test_duplicate_client_message_id_is_idempotent(chat_env):
     env = chat_env
     env["transport"].route_stream(_sse(["只生成一次"]))
@@ -465,6 +488,125 @@ def test_stop_from_another_request_instance_cancels_live_stream(chat_env):
     assert assistant["content"] == "已生成"
 
 
+def test_client_disconnect_marks_message_stopped_and_releases_lock(chat_env):
+    env = chat_env
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_lines():
+        started.set()
+        yield _line("断开前")
+        release.wait(5)
+        yield _line("不应保存", "stop")
+
+    env["transport"].route_stream(slow_lines)
+    service = _service(env)
+    stream = service.stream_message(
+        env["conversation"]["id"], SendMessageRequest(content="断开测试", stream=True)
+    )
+    start = next(stream)
+    assert '"type":"start"' in start
+    delta = next(stream)
+    assert started.wait(3)
+    assert "断开前" in delta
+
+    # Simulate a browser closing the SSE connection: the generator is closed
+    # while it is suspended at a yield, which raises GeneratorExit.
+    stream.close()
+    release.set()
+
+    conversation_id = env["conversation"]["id"]
+    messages = env["client"].get(
+        f"/api/v2/ai/conversations/{conversation_id}/messages"
+    ).json()
+    assistant = [item for item in messages["items"] if item["role"] == "assistant"][-1]
+    assert assistant["status"] == "stopped"
+    assert assistant["content"] == "断开前"
+    with chat_module._SHARED_LOCKS_GUARD:
+        assert conversation_id not in chat_module._SHARED_LOCKS
+
+
+def test_stop_then_resend_is_allowed(chat_env):
+    env = chat_env
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_lines():
+        yield _line("第一段")
+        started.set()
+        release.wait(5)
+        yield _line("不应出现", "stop")
+
+    env["transport"].route_stream(slow_lines)
+    service = _service(env)
+    stream = service.stream_message(
+        env["conversation"]["id"], SendMessageRequest(content="停止后重发", stream=True)
+    )
+    events: list[str] = []
+    worker = threading.Thread(target=lambda: events.extend(stream), daemon=True)
+    worker.start()
+    assert started.wait(3)
+    assert service.stop(env["conversation"]["id"]).stopped is True
+    release.set()
+    worker.join(5)
+
+    env["transport"].route_stream(_sse(["重发成功"]))
+    reply = _send(env["client"], env["conversation"]["id"], "重发测试")
+    assert reply.status_code == 200, reply.text
+    assert reply.json()["assistant_message"]["content"] == "重发成功"
+
+
+def test_delete_conversation_during_generation_does_not_crash(chat_env):
+    env = chat_env
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_lines():
+        started.set()
+        yield _line("生成中")
+        release.wait(5)
+        yield _line("删除后不应写入", "stop")
+
+    env["transport"].route_stream(slow_lines)
+    service = _service(env)
+    stream = service.stream_message(
+        env["conversation"]["id"], SendMessageRequest(content="删除测试", stream=True)
+    )
+    assert '"type":"start"' in next(stream)
+    assert "生成中" in next(stream)
+    assert started.wait(3)
+
+    service.delete_conversation(env["conversation"]["id"])
+    release.set()
+    remaining = list(stream)
+    assert all("删除后不应写入" not in item for item in remaining)
+    assert env["client"].get(
+        f"/api/v2/ai/conversations/{env['conversation']['id']}"
+    ).status_code == 404
+    with chat_module._SHARED_LOCKS_GUARD:
+        assert env["conversation"]["id"] not in chat_module._SHARED_LOCKS
+
+
+def test_malformed_provider_stream_marks_message_error(chat_env):
+    env = chat_env
+    env["transport"].route_stream(
+        iter([b"data: {not-json}\n", b"data: [DONE]\n"])
+    )
+    response = _send(
+        env["client"], env["conversation"]["id"], "坏响应", stream=True
+    )
+    assert response.status_code == 200
+    kinds = _sse_types(response.text)
+    assert kinds[-1] == "error"
+    body = [
+        json.loads(line[6:])
+        for line in response.text.splitlines()
+        if line.startswith("data: ")
+    ][-1]
+    assert body["error"]["code"] == "invalid_provider_response"
+    assert body["message"]["status"] == "error"
+
+
 def test_concurrent_send_is_rejected(chat_env):
     env = chat_env
     started = threading.Event()
@@ -492,6 +634,108 @@ def test_concurrent_send_is_rejected(chat_env):
     assert caught.value.code == "conversation_busy"
     release.set()
     worker.join(5)
+
+
+# ---------- C2.2b lock lifecycle ----------
+
+
+def test_lock_is_released_and_removed_after_send(chat_env):
+    env = chat_env
+    conversation_id = env["conversation"]["id"]
+    env["transport"].route_stream(_sse(["锁测试完成"]))
+    service = _service(env)
+
+    reply = service.send_message(
+        conversation_id, SendMessageRequest(content="锁生命周期")
+    )
+
+    assert reply.assistant_message.content == "锁测试完成"
+    assert conversation_id not in chat_module._SHARED_LOCKS
+
+
+def test_busy_attempt_does_not_release_holder_lock(chat_env):
+    env = chat_env
+    conversation_id = env["conversation"]["id"]
+    service = _service(env)
+
+    holder = service._acquire_or_busy(conversation_id)
+    try:
+        with pytest.raises(AIError) as caught:
+            service._acquire_or_busy(conversation_id)
+        assert caught.value.code == "conversation_busy"
+        # The failed attempt must not unlock the generation that owns the lock.
+        assert holder.locked()
+        assert chat_module._SHARED_LOCKS[conversation_id].refs == 1
+    finally:
+        service._release_lock(conversation_id, holder)
+
+    assert conversation_id not in chat_module._SHARED_LOCKS
+
+
+def test_delete_keeps_active_lock_until_turn_finishes(chat_env):
+    env = chat_env
+    service = _service(env)
+    port = SqlAlchemyDataPort(env["factory"]())
+    created = port.create_conversation(
+        ConversationCreate(provider_id=env["provider"]["id"], title="删除时仍生成"),
+        model=env["provider"]["model"],
+    )
+
+    active = service._acquire_or_busy(created.id)
+    try:
+        service.delete_conversation(created.id)
+        assert created.id in chat_module._SHARED_LOCKS
+        assert active.locked()
+    finally:
+        service._release_lock(created.id, active)
+
+    assert created.id not in chat_module._SHARED_LOCKS
+
+
+def test_mass_create_and_delete_do_not_grow_lock_registry(chat_env):
+    env = chat_env
+    service = _service(env)
+    port = SqlAlchemyDataPort(env["factory"]())
+    before = len(chat_module._SHARED_LOCKS)
+    created_ids = []
+    try:
+        for index in range(60):
+            created = port.create_conversation(
+                ConversationCreate(
+                    provider_id=env["provider"]["id"], title=f"锁回收-{index}"
+                ),
+                model=env["provider"]["model"],
+            )
+            created_ids.append(created.id)
+            lock = service._acquire_or_busy(created.id)
+            service._release_lock(created.id, lock)
+            service.delete_conversation(created.id)
+            created_ids.remove(created.id)
+    finally:
+        for conversation_id in created_ids:
+            try:
+                service.delete_conversation(conversation_id)
+            except Exception:
+                pass
+
+    assert len(chat_module._SHARED_LOCKS) == before
+
+
+def test_released_and_deleted_conversation_gets_fresh_lock(chat_env):
+    env = chat_env
+    service = _service(env)
+    conversation_id = env["conversation"]["id"]
+
+    first = service._acquire_or_busy(conversation_id)
+    service._release_lock(conversation_id, first)
+    assert conversation_id not in chat_module._SHARED_LOCKS
+
+    service.delete_conversation(conversation_id)
+    second = service._acquire_or_busy(conversation_id)
+    try:
+        assert second is not first
+    finally:
+        service._release_lock(conversation_id, second)
 
 
 # ---------- C2.3 failures, switching, limits ----------

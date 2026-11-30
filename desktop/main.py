@@ -91,6 +91,30 @@ def assert_safe_database_location(db_path: Path) -> None:
             raise RuntimeError(f"数据库路径位于打包临时目录，已中止启动: {db_path}")
 
 
+SQLITE_HEADER = b"SQLite format 3\x00"
+
+
+def assert_readable_database(db_path: Path) -> None:
+    """Fail fast with a clear message for an unusable database file.
+
+    This is intentionally read-only: a corrupt database is never deleted,
+    truncated or recreated. Recovery belongs to the backup/restore flow.
+    """
+    if not db_path.exists():
+        return
+    if not db_path.is_file():
+        raise RuntimeError(f"数据库路径不是文件: {db_path}")
+    if db_path.stat().st_size == 0:
+        return
+    with db_path.open("rb") as handle:
+        header = handle.read(16)
+    if header != SQLITE_HEADER:
+        raise RuntimeError(
+            f"数据库文件无法识别（文件头不是 SQLite）: {db_path}。"
+            " 原文件已保留，请从 backups 目录恢复或联系支持。"
+        )
+
+
 def ensure_capability_token() -> str:
     """Create the per-launch capability token before the backend is imported.
 
@@ -140,6 +164,7 @@ def prepare_environment(
 ) -> AppPaths:
     paths.ensure()
     assert_safe_database_location(paths.db_path)
+    assert_readable_database(paths.db_path)
     os.environ["HEPHAESTUS_DATABASE_URL"] = paths.database_url
     os.environ["HEPHAESTUS_DESKTOP"] = "1"
     ensure_capability_token()
@@ -196,15 +221,31 @@ def run_check_runtime(report_path: str | None = None) -> int:
 
 def run_headless(args: argparse.Namespace) -> int:
     paths = resolve_paths(args.data_dir)
-    if not args.version:
-        setup_logging(paths.log_file)
-        prepare_environment(paths, import_db=args.import_db)
+    try:
+        if not args.version:
+            setup_logging(paths.log_file)
+            prepare_environment(paths, import_db=args.import_db)
+    except Exception as exc:  # noqa: BLE001 - 必须用 JSON 报告启动前失败，而不是 traceback
+        payload = {
+            "ok": False,
+            "code": "startup_failed",
+            "error": str(exc),
+            "db": str(paths.db_path),
+            "log": str(paths.log_file),
+        }
+        LOGGER.error("启动准备失败: %s", exc)
+        emit_json(payload)
+        return 1
     backend = BackendServer(port=args.port, startup_timeout=args.startup_timeout)
     try:
         url = backend.start()
     except BackendStartError as exc:
         LOGGER.error("后端启动失败: %s", exc)
-        emit_json({"ok": False, "error": str(exc), "db": str(paths.db_path)})
+        emit_json({"ok": False, "code": "backend_start_failed", "error": str(exc), "db": str(paths.db_path)})
+        return 1
+    except Exception as exc:  # noqa: BLE001 - 导入失败等也要给出稳定错误
+        LOGGER.exception("后端初始化异常")
+        emit_json({"ok": False, "code": "backend_start_failed", "error": str(exc), "db": str(paths.db_path)})
         return 1
     emit_json({"ok": True, "url": url, "db": str(paths.db_path), "log": str(paths.log_file)})
     try:
@@ -262,7 +303,14 @@ def run_self_test(args: argparse.Namespace) -> int:
 
 def run_window(args: argparse.Namespace) -> int:
     paths = resolve_paths(args.data_dir)
-    setup_logging(paths.log_file)
+    try:
+        setup_logging(paths.log_file)
+    except Exception as exc:  # noqa: BLE001 - 数据目录不可写时给出明确中文提示
+        show_error(
+            "Hephaestus 启动失败",
+            f"无法创建用户数据目录或日志文件：\n{paths.root}\n\n{exc}",
+        )
+        return 1
     try:
         webview2_version = require_webview2()
     except WebView2MissingError:

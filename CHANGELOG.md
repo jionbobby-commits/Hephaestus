@@ -2,6 +2,35 @@
 
 本项目遵循语义化版本号的主次修订思路；Windows 安装包、便携版和单文件版使用同一版本号。
 
+## V2.0.1 — 开发中（未发布）
+
+V2.0.1 只做稳定性、安全与文档加固，不改变产品范围；V2.0.0 的 Release 资产保持不变。
+
+### 新增
+
+- 新增 SQLite 数据库备份/校验/恢复模块 app/v2/backup.py 与命令行入口：在线备份、integrity_check、恢复前 pre-restore 安全副本、临时文件原子替换；损坏备份和写入失败不会覆盖现有数据库。
+- 新增浏览器安全头中间件 app/security_headers.py：应用页面使用禁止内联脚本和 eval 的 CSP，/docs 与 /redoc 使用单独策略；补充 nosniff、DENY、no-referrer、Permissions-Policy、COOP 和 CORP。
+- 新增安全说明 docs/SECURITY.md、开发指南 docs/DEVELOPMENT.md 和路线图 docs/ROADMAP.md。
+- 新增数据库错误边界：SQLAlchemy 的 locked/busy、只读/无法打开、磁盘 I/O 错误统一返回 503 稳定错误码，AI 路由沿用统一错误信封；日志不记录 SQL 和绑定参数，避免笔记内容进入日志。
+- 新增桌面端启动预检：数据库路径不是普通文件、文件头不是 SQLite、或数据目录不可写时，headless 模式输出 startup_failed JSON；窗口模式显示中文错误，不删除、不重建原数据库。
+
+### 修复
+
+- 修复会话锁生命周期：按会话引用计数，删除会话时回收锁，避免锁表无界增长；保留同会话互斥、不同会话并行和停止后的安全释放。
+- 修复 AI 流式生成中的异常路径：客户端断开、停止后重发、生成中删除会话、Provider 返回畸形数据时，不再抛出未处理异常、不重复写入消息、不覆盖已停止状态。
+- 加固 AI Markdown 渲染：原始 HTML 转义，链接只允许 http/https/mailto/页内锚点，拒绝 javascript、data、vbscript、协议相对 URL 和属性逃逸。
+
+### 测试
+
+- 新增 AI 聊天专项测试 39 项（含 1200 段长流式输出完整性）、数据库备份测试 9 项、安全头测试 4 项、Windows 稳定性测试 6 项，并扩展前端 Node 聊天 XSS/URL 测试与密钥存储失败测试。
+- 本机最终验证：完整 pytest 191 passed、1 skipped（跳过的是一项仅非 Windows 分支适用的 DPAPI 测试）、1 个既有 Starlette 弃用警告；Node 前端 15 项、移动端契约 6 项、tsc --noEmit 与 compileall 均通过。
+- 性能与资源基线：1000 条笔记、40 个会话/1600 条消息、300 次请求级会话读写、批量删除均完成，无锁表或数据库连接无界增长；详细数字见阶段报告。
+
+### 发布状态
+
+- 本机验证已完成；main 合并与推送结果见阶段报告。尚未创建 V2.0.1 GitHub Release，未重建或替换 V2.0.0 发布资产。
+- 干净 Windows 虚拟机（无 Python、无开发工具）验收仍未执行；代码签名仍未配置。
+
 ## V2.0.0 — 2026-11-29
 
 ### 新增
