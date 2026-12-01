@@ -4,7 +4,7 @@
 
 Hephaestus（赫淮斯托斯）是一个使用 Python、FastAPI、SQLite 和 pywebview 构建的本地笔记项目。它提供浏览器中的 Web 版，也提供无需浏览器、双击即用的 Windows 桌面版；V2.0.0 在 Windows 桌面端加入 AI 工作区、助手人格和本地 AI 会话。笔记、标签和界面状态默认写入本机 SQLite 数据库，不上传云端。
 
-> **当前稳定版仍是 V2.0.0。** V2.0.1 稳定性加固已完成本机验证并合入本地 `main`（47c886d），但本机缺少 GitHub 凭据，尚未推送；远程 main 仍为 4e24b84，V2.0.0 的 Release 资产未改动。加固范围见 [CHANGELOG.md](CHANGELOG.md) 的“V2.0.1 — 开发中”。
+> **当前稳定版仍是 V2.0.0。** V2.0.1 稳定性加固已完成本机验证并推送到远程 `main`（fe27dd1），GitHub Actions 已通过；V2.0.1 尚未创建 GitHub Release，V2.0.0 的 Release 资产未改动。加固范围见 [CHANGELOG.md](CHANGELOG.md) 的“V2.0.1 — 开发中”。
 
 [![Tests](https://github.com/jionbobby-commits/Hephaestus/actions/workflows/tests.yml/badge.svg)](https://github.com/jionbobby-commits/Hephaestus/actions/workflows/tests.yml)
 [![Version](https://img.shields.io/badge/version-2.0.0-1f7a4a)](https://github.com/jionbobby-commits/Hephaestus/releases)

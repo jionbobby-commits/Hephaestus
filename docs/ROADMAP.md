@@ -43,9 +43,9 @@ V2.0.1 尚未发布，V2.0.0 Release 资产保持不变。
 - **Windows 稳定性与长跑**：窗口反复开关、后端异常、数据库不可访问、磁盘写满、缺少配置、WebView2 加载失败、Ollama 离线与网络恢复。
 - **性能与资源**：大量会话/笔记、长历史、长流式输出、反复开关聊天，检查内存、锁、监听器、后台任务和数据库连接。
 - **文档与测试**：README、架构、迁移、安全、开发、路线图和阶段报告；完整 pytest、Node 前端、移动端契约、tsc 与 compileall。
-- **合并**：在测试通过后以 --no-ff 合并到 main 并正常推送；不创建 V2.0.1 Release，不重建安装包，除非改动确实影响安装产物并通过构建/升级测试。
+- **合并与推送**：测试通过后以 --no-ff 合并到 main 并正常推送；不创建 V2.0.1 Release，不重建发布资产，除非改动确实影响安装产物并通过构建/升级测试。
 
-本机当前状态：上述代码与测试已完成，pytest 191 passed、1 skipped；Node 前端、移动端契约、tsc、compileall 通过；干净 Windows 虚拟机验收仍未执行。
+本机当前状态：代码、测试、main 合并和推送（fe27dd1）均已完成，GitHub Actions 成功；pytest 191 passed、1 skipped；Node 前端、移动端契约、tsc、compileall 通过；Windows 构建与安装/升级验收完成；干净 Windows 虚拟机验收仍未执行。
 
 ## 下一步候选
 
