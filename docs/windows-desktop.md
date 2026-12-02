@@ -5,6 +5,8 @@ V2.0.0 在 V1.3.0 桌面包的基础上加入 AI 工作区、助手人格和桌�
 应用仍然是本地优先的：后端只监听 127.0.0.1，笔记保存在本机 SQLite 文件，不依赖浏览器。
 AI 请求只会发送到用户自己配置的 Provider：本机 Ollama 不出设备，在线 API 由用户明确选择。
 
+> **版本说明：** 本文的下载与安装命令针对当前稳定版 V2.0.0。V2.0.1 发布候选已在 dist/release-candidate/v2.0.1/ 完成 onedir、onefile、安装包和 SHA256 构建，并通过本机回归与升级验证；但尚未创建 GitHub Release。不要把候选产物当作正式发布包。详见[候选报告](reports/2026-12-02-v2.0.1-release-candidate-report.md)。
+
 ## 系统要求
 
 - Windows 10/11 x64
@@ -198,6 +200,18 @@ backups\，最后原子替换目标数据库。任何一步失败都不会修改
     Compress-Archive -Path dist\Hephaestus -DestinationPath dist\Hephaestus-Portable-2.0.0.zip -Force
     Get-FileHash dist\installer\Hephaestus-Setup-2.0.0.exe, dist\Hephaestus-Portable-2.0.0.zip, dist\Hephaestus-2.0.0-onefile.exe -Algorithm SHA256
 
+V2.0.1 发布候选必须构建到独立目录，不能覆盖稳定版产物：
+
+    $rc = Join-Path $PWD "dist\release-candidate\v2.0.1"
+
+    .venv\Scripts\pyinstaller.exe --noconfirm --clean --distpath "$rc\onedir" --workpath "$rc\build-onedir" build\Hephaestus.spec
+
+    $env:HEPHAESTUS_ONEFILE = "1"
+    .venv\Scripts\pyinstaller.exe --noconfirm --clean --distpath "$rc\onefile" --workpath "$rc\build-onefile" build\Hephaestus.spec
+    Remove-Item Env:HEPHAESTUS_ONEFILE
+
+    & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" /Qp "/DPayloadDir=$rc\onedir\Hephaestus" "/O$rc\installer" installer\Hephaestus.iss
+
 - 打包配置：build/Hephaestus.spec，入口 desktop_launcher.py，静态资源 static/ 会一起打包。
 - 版本信息：VERSION、desktop/__init__.py、build/version_info.txt 和安装脚本中的版本号需要一致。
 - 不包含用户数据库，不包含测试依赖。
@@ -231,5 +245,4 @@ backups\，最后原子替换目标数据库。任何一步失败都不会修改
 - tests/test_v2_ai*.py、tests/test_v2_bootstrap.py：AI 安全、人格、流式会话、停止/重开、空库 bootstrap 和旧库不自动迁移
 - tests/frontend/c3_chat_ui_verify.py：真实 WebView2 的 C3 AI 验收（Mock Provider）
 
-安装包测试需要先构建 dist/Hephaestus 和 dist/installer/Hephaestus-Setup-2.0.0.exe；
-缺少产物时会整体跳过，其余测试不受影响。
+安装包测试优先使用 dist/release-candidate/v<版本>/ 中的候选产物，也可用 HEPHAESTUS_TEST_ONEDIR 和 HEPHAESTUS_TEST_INSTALLER 显式指定；否则回退到 dist/Hephaestus 和 dist/installer/Hephaestus-Setup-<版本>.exe。缺少产物时整体跳过，其余测试不受影响。

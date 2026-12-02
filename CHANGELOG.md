@@ -2,7 +2,7 @@
 
 本项目遵循语义化版本号的主次修订思路；Windows 安装包、便携版和单文件版使用同一版本号。
 
-## V2.0.1 — 开发中（未发布）
+## V2.0.1 — 发布候选（2026-12-02，未正式发布）
 
 V2.0.1 只做稳定性、安全与文档加固，不改变产品范围；V2.0.0 的 Release 资产保持不变。
 
@@ -23,14 +23,24 @@ V2.0.1 只做稳定性、安全与文档加固，不改变产品范围；V2.0.0 
 ### 测试
 
 - 新增 AI 聊天专项测试 39 项（含 1200 段长流式输出完整性）、数据库备份测试 9 项、安全头测试 4 项、Windows 稳定性测试 6 项，并扩展前端 Node 聊天 XSS/URL 测试与密钥存储失败测试。
-- 本机最终验证：完整 pytest 191 passed、1 skipped（跳过的是一项仅非 Windows 分支适用的 DPAPI 测试）、1 个既有 Starlette 弃用警告；Node 前端 15 项、移动端契约 6 项、tsc --noEmit 与 compileall 均通过。
+- 发布候选本机最终验证：完整 pytest 195 passed、1 skipped（跳过的是一项仅非 Windows 分支适用的 DPAPI 测试）、1 个既有 Starlette 弃用警告；Node 前端 15 项、移动端契约 6 项、tsc --noEmit 与 compileall 均通过；打包后 AI 验收 28/28，真实 WebView2 UI 验收 22/22。
 - 性能与资源基线：1000 条笔记、40 个会话/1600 条消息、300 次请求级会话读写、批量删除均完成，无锁表或数据库连接无界增长；详细数字见阶段报告。
+
+### 版本与发布候选
+
+- 统一版本号为 2.0.1：VERSION、app/version.py（APP_VERSION）、desktop/__init__.py、build/version_info.txt、installer/Hephaestus.iss 与相关测试断言；FastAPI 应用版本改用 APP_VERSION。
+- app/release.py 继续把公开下载清单固定为已发布的 V2.0.0（LATEST_PUBLISHED_VERSION），避免 /api/release 在 V2.0.1 Release 创建前指向不存在的资产；创建正式 Release 后再单独更新。
+- 候选产物位于 dist/release-candidate/v2.0.1/（不发布、不覆盖 V2.0.0 资产）：
+  - Hephaestus-Setup-2.0.1.exe，22,652,355 字节，SHA256 6753261c58fe42bbc450d9ab19b2204cf0175e0d0e74e4021aa10185786fe27b。
+  - Hephaestus-Portable-2.0.1.zip，24,864,624 字节，SHA256 7999437933656dc4951b0ff008ab0e5c3db842a4054d11b15f657992b54675ee。
+  - Hephaestus-2.0.1-onefile.exe，24,533,374 字节，SHA256 f217a2936afd6d54811a4f3e3495e72b32e1c4ed18fb92e27f099d9cdd2dde4f。
+- 新增 tests/test_release_metadata.py，校验应用版本、VERSION 文件、桌面版本、Windows 版本资源和安装脚本一致，同时确认公开下载清单仍为 V2.0.0。
 
 ### 发布状态
 
-- 本机验证完成，已合入 main（功能提交 b0a30cd、合并提交 47c886d、报告提交 fe27dd1）并推送到远程 main；GitHub Actions 运行 46444587249 成功。
-- 已在 main 上重建 Windows onedir、onefile 与 Inno Setup 安装包，并通过安装/升级/卸载数据保留、打包 AI 能力与真实 WebView2 UI 验收；这些构建用于验证，不是 V2.0.1 发布资产。
-- 尚未创建 V2.0.1 GitHub Release，未替换 V2.0.0 发布资产。干净 Windows 虚拟机（无 Python、无开发工具）验收仍未执行；代码签名仍未配置。
+- V2.0.1 的稳定性代码已合入 main（功能提交 b0a30cd、合并提交 47c886d、报告提交 fe27dd1，文档提交 15adef2、fc6db0a）；远程 main 的既有 GitHub Actions 运行 46444587249 对应 fe27dd1，今日候选提交需推送后再由 CI 验证。
+- 本次在 main 的 fc6db0a 之上完成 2.0.1 候选构建与完整回归，并通过安装、V2.0.0→V2.0.1 覆盖升级、卸载/重装数据保留、打包 AI 能力和真实 WebView2 UI 验收；这些构建是发布候选，不是正式发布资产。
+- 尚未创建 V2.0.1 GitHub Release，未替换 V2.0.0 发布资产。干净 Windows 虚拟机（无 Python、无开发工具）验收仍未执行；代码签名仍未配置。这两项是正式发布前的阻塞事项。
 
 ## V2.0.0 — 2026-11-29
 

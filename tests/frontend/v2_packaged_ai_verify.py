@@ -23,7 +23,12 @@ from typing import Any
 import httpx
 
 ROOT = Path(__file__).resolve().parents[2]
-EXE = ROOT / "dist" / "Hephaestus" / "Hephaestus.exe"
+EXE = Path(
+    os.environ.get(
+        "HEPHAESTUS_TEST_EXE",
+        str(ROOT / "dist" / "Hephaestus" / "Hephaestus.exe"),
+    )
+)
 TOKEN = "v2-packaged-ai-capability-0123456789abcdef0123456789abcdef"
 CAP = {"X-Hephaestus-Capability": TOKEN, "X-Hephaestus-Platform": "desktop"}
 NORMAL_MARK = "PACKAGED_NORMAL_OK"

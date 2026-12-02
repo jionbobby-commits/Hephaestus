@@ -1,12 +1,16 @@
-"""Single source of truth for the public Windows release download.
+"""Public download manifest for the latest *published* Windows release.
 
-Update this module, VERSION and installer/Hephaestus.iss together when cutting a
-new release. The web download entry reads /api/release at runtime, so no other
-frontend file needs a version change.
+This module is intentionally separate from app.version.APP_VERSION. The web
+download entry reads /api/release at runtime; pointing it at an unpublished
+release candidate would produce a 404 for users. Only update VERSION,
+INSTALLER_SIZE_BYTES and the installer name after the GitHub Release and its
+assets actually exist.
 """
 
 REPOSITORY = "jionbobby-commits/Hephaestus"
-VERSION = "2.0.0"
+# Latest release with downloadable assets, not the current application version.
+LATEST_PUBLISHED_VERSION = "2.0.0"
+VERSION = LATEST_PUBLISHED_VERSION
 TAG = f"v{VERSION}"
 INSTALLER_NAME = f"Hephaestus-Setup-{VERSION}.exe"
 # Approximate download size shown in the web entry (display hint only; final

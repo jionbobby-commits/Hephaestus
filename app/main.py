@@ -12,7 +12,8 @@ from sqlalchemy.exc import OperationalError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.database import create_db
-from app.release import VERSION, release_info
+from app.release import release_info
+from app.version import APP_VERSION
 from app.security_headers import SecurityHeadersMiddleware
 from app.routers import notes, state
 from app.v2.ai.capability import ensure_capability_token
@@ -46,7 +47,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Hephaestus", version=VERSION, lifespan=lifespan)
+app = FastAPI(title="Hephaestus", version=APP_VERSION, lifespan=lifespan)
 # Never echo api_key/key_ref values back in FastAPI's 422 diagnostics.
 app.add_exception_handler(RequestValidationError, validation_exception_handler)
 

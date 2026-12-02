@@ -1,4 +1,4 @@
-"""Hephaestus V2.0.0 Windows 桌面端入口。
+"""Hephaestus V2.0.1 Windows 桌面端入口。
 
 启动流程：
 1. 检测 Microsoft WebView2 Runtime，缺失时给出中文安装指引并退出；

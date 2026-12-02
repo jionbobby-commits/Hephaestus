@@ -7,9 +7,10 @@
 - 卸载后数据库保留；
 - 重装后能读取旧数据。
 
-运行前提：已构建 dist/Hephaestus（onedir）与
-dist/installer/Hephaestus-Setup-<VERSION>.exe。缺少产物时整体跳过，
-以便 CI 在没有 Windows 构建产物的环境下仍能运行其余测试。
+运行前提：已构建 onedir 与对应的 Inno Setup 安装包。默认查找
+dist/Hephaestus 和 dist/installer/Hephaestus-Setup-<VERSION>.exe；也可以
+用 HEPHAESTUS_TEST_ONEDIR / HEPHAESTUS_TEST_INSTALLER 指向发布候选产物。
+缺少产物时整体跳过，以便 CI 在没有 Windows 构建产物的环境下仍能运行其余测试。
 """
 
 from __future__ import annotations
@@ -31,8 +32,38 @@ import pytest
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 VERSION = (PROJECT_ROOT / "VERSION").read_text(encoding="utf-8").strip()
-ONEDIR_EXE = PROJECT_ROOT / "dist" / "Hephaestus" / "Hephaestus.exe"
-INSTALLER = PROJECT_ROOT / "dist" / "installer" / f"Hephaestus-Setup-{VERSION}.exe"
+_LEGACY_ONEDIR = PROJECT_ROOT / "dist" / "Hephaestus" / "Hephaestus.exe"
+_RC_ONEDIR = (
+    PROJECT_ROOT
+    / "dist"
+    / "release-candidate"
+    / f"v{VERSION}"
+    / "onedir"
+    / "Hephaestus"
+    / "Hephaestus.exe"
+)
+_LEGACY_INSTALLER = PROJECT_ROOT / "dist" / "installer" / f"Hephaestus-Setup-{VERSION}.exe"
+_RC_INSTALLER = (
+    PROJECT_ROOT
+    / "dist"
+    / "release-candidate"
+    / f"v{VERSION}"
+    / "installer"
+    / f"Hephaestus-Setup-{VERSION}.exe"
+)
+# V2.0.1 候选升级测试的起始版本（历史正式产物，不覆盖）。
+V2_0_0_INSTALLER = PROJECT_ROOT / "dist" / "installer" / "Hephaestus-Setup-2.0.0.exe"
+
+
+def _artifact(env_name: str, legacy: Path, candidate: Path) -> Path:
+    override = os.environ.get(env_name)
+    if override:
+        return Path(override)
+    return candidate if candidate.is_file() else legacy
+
+
+ONEDIR_EXE = _artifact("HEPHAESTUS_TEST_ONEDIR", _LEGACY_ONEDIR, _RC_ONEDIR)
+INSTALLER = _artifact("HEPHAESTUS_TEST_INSTALLER", _LEGACY_INSTALLER, _RC_INSTALLER)
 REAL_DB = Path(os.environ.get("LOCALAPPDATA", "")) / "Hephaestus" / "hephaestus.db"
 def _resolve_start_menu_dir() -> Path:
     """解析当前用户的开始菜单 Programs 目录。
@@ -55,7 +86,7 @@ START_MENU_DIR = _resolve_start_menu_dir()
 
 pytestmark = pytest.mark.skipif(
     not INSTALLER.is_file() or not ONEDIR_EXE.is_file(),
-    reason="需要先构建 dist/Hephaestus 与 dist/installer/Hephaestus-Setup-<VERSION>.exe",
+    reason="需要先构建 onedir 与 dist/installer（或发布候选目录）中的安装包",
 )
 
 
@@ -73,18 +104,32 @@ def _run(args: list[str], timeout: int = 300) -> subprocess.CompletedProcess[str
     )
 
 
+def _install_with(installer: Path, target: Path) -> subprocess.CompletedProcess[str]:
+    # 卸载后立即重装时，Inno 的 Setup 互斥量偶尔尚未释放，会返回 4
+    # （another instance of Setup is running）。这是有上限的瞬态等待，
+    # 不是固定 sleep；超过窗口仍失败则保留真实退出码交给断言。
+    completed = None
+    for _ in range(20):
+        completed = _run(
+            [
+                str(installer),
+                "/VERYSILENT",
+                "/SUPPRESSMSGBOXES",
+                "/NORESTART",
+                "/SP-",
+                f"/DIR={target}",
+                "/TASKS=",
+            ]
+        )
+        if completed.returncode != 4:
+            return completed
+        time.sleep(0.5)
+    assert completed is not None
+    return completed
+
+
 def _install(target: Path) -> subprocess.CompletedProcess[str]:
-    return _run(
-        [
-            str(INSTALLER),
-            "/VERYSILENT",
-            "/SUPPRESSMSGBOXES",
-            "/NORESTART",
-            "/SP-",
-            f"/DIR={target}",
-            "/TASKS=",
-        ]
-    )
+    return _install_with(INSTALLER, target)
 
 
 def _uninstall(target: Path) -> subprocess.CompletedProcess[str]:
@@ -262,4 +307,118 @@ def test_upgrade_uninstall_reinstall_keeps_data(tmp_path: Path) -> None:
     if real_before is not None:
         assert _sha256(REAL_DB) == real_before, "安装/升级/卸载过程修改了真实用户数据库"
 
+    assert _uninstall(target).returncode == 0
+
+
+@pytest.mark.skipif(
+    not V2_0_0_INSTALLER.is_file(),
+    reason="需要本机保留 V2.0.0 正式安装包才能验证跨版本升级",
+)
+def test_v200_to_v201_upgrade_keeps_notes_tags_favorites(tmp_path: Path) -> None:
+    """V2.0.0 -> V2.0.1 覆盖升级必须保留旧数据，且不触碰真实用户库。"""
+    target = tmp_path / "app"
+    data_dir = tmp_path / "data"
+    real_before = _sha256(REAL_DB) if REAL_DB.is_file() else None
+
+    completed = _install_with(V2_0_0_INSTALLER, target)
+    assert completed.returncode == 0, completed.stderr
+    assert (target / "VERSION").read_text(encoding="utf-8").strip() == "2.0.0"
+
+    state_payload = {
+        "notes": [
+            {
+                "id": "upgrade-note-1",
+                "title": "V2.0.0 升级保留",
+                "html": "<p>标签、收藏、回收站都应保留</p>",
+                "tags": ["升级标签"],
+                "fav": True,
+                "trashed": False,
+                "created": "2026-12-02T12:00:00.000Z",
+                "updated": "2026-12-02T12:00:00.000Z",
+            },
+            {
+                "id": "upgrade-note-trash",
+                "title": "回收站保留",
+                "html": "<p>trashed</p>",
+                "tags": [],
+                "fav": False,
+                "trashed": True,
+                "created": "2026-12-02T12:01:00.000Z",
+                "updated": "2026-12-02T12:01:00.000Z",
+            },
+        ],
+        "tags": [{"id": "升级标签", "name": "升级标签", "color": "#3fae71"}],
+        "ui": {"theme": "dark", "layout": "list", "sort": "updated"},
+    }
+
+    process, payload = _start_app(target / "Hephaestus.exe", data_dir)
+    try:
+        with httpx.Client(base_url=str(payload["url"]), timeout=15) as client:
+            created = client.post(
+                "/notes",
+                json={"title": "V2.0.0 升级保留", "content": "旧版本写入的笔记"},
+            )
+            assert created.status_code == 201, created.text
+            note_id = created.json()["id"]
+            favorite = client.patch(
+                f"/notes/{note_id}", json={"is_favorite": True}
+            )
+            assert favorite.status_code == 200, favorite.text
+            assert favorite.json()["is_favorite"] is True
+            saved = client.put("/api/state", json=state_payload)
+            assert saved.status_code == 200, saved.text
+    finally:
+        _stop_app(process)
+
+    database = data_dir / "hephaestus.db"
+    assert database.is_file(), "V2.0.0 没有创建用户数据库"
+    database_hash = _sha256(database)
+
+    # 同一 AppId、同一安装目录的覆盖升级。
+    completed = _install(target)
+    assert completed.returncode == 0, completed.stderr
+    assert (target / "VERSION").read_text(encoding="utf-8").strip() == "2.0.1"
+    assert _sha256(database) == database_hash, "V2.0.0 -> V2.0.1 升级修改了用户数据库"
+
+    process, payload = _start_app(target / "Hephaestus.exe", data_dir)
+    try:
+        with httpx.Client(base_url=str(payload["url"]), timeout=15) as client:
+            listed = client.get("/notes", params={"keyword": "V2.0.0 升级保留"})
+            assert listed.status_code == 200, listed.text
+            items = listed.json()["items"]
+            assert [item["title"] for item in items] == ["V2.0.0 升级保留"]
+            assert items[0]["is_favorite"] is True
+
+            restored = client.get("/api/state")
+            assert restored.status_code == 200, restored.text
+            body = restored.json()
+            assert body["initialized"] is True
+            state = body["state"]
+            titles = [note["title"] for note in state["notes"]]
+            assert "V2.0.0 升级保留" in titles
+            assert "回收站保留" in titles
+            trashed = [n for n in state["notes"] if n["title"] == "回收站保留"][0]
+            assert trashed["trashed"] is True
+            assert state["tags"] == state_payload["tags"]
+            assert state["ui"] == state_payload["ui"]
+    finally:
+        _stop_app(process)
+
+    assert _uninstall(target).returncode == 0
+    assert database.is_file(), "卸载删除了升级后的用户数据库"
+    with sqlite3.connect(database) as connection:
+        titles = [row[0] for row in connection.execute("select title from notes order by id")]
+    assert "V2.0.0 升级保留" in titles
+
+    # 重新安装后仍能读取升级后的数据。
+    completed = _install(target)
+    assert completed.returncode == 0, completed.stderr
+    process, payload = _start_app(target / "Hephaestus.exe", data_dir)
+    try:
+        assert _note_titles(str(payload["url"]), "V2.0.0 升级保留") == ["V2.0.0 升级保留"]
+    finally:
+        _stop_app(process)
+
+    if real_before is not None:
+        assert _sha256(REAL_DB) == real_before, "跨版本升级过程修改了真实用户数据库"
     assert _uninstall(target).returncode == 0

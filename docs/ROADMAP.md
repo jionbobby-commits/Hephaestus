@@ -29,9 +29,9 @@
 - AI 安全边界：Capability Token、Host/Origin 校验、SSRF 防护、请求体限制。
 - Markdown 安全渲染、代码高亮与复制、SSE 解析和断线重试。
 
-## 进行中：V2.0.1 稳定性加固
+## 进行中：V2.0.1 发布候选
 
-V2.0.1 尚未发布，V2.0.0 Release 资产保持不变。
+V2.0.1 已完成版本升级、Windows 候选构建与完整回归，但尚未正式发布；V2.0.0 Release 资产保持不变。
 
 - **会话锁生命周期**：按会话引用计数，删除时回收，避免 _SHARED_LOCKS 无界增长；保留同会话互斥和不同会话并行。
 - **CSP 与浏览器安全头**：应用页面禁止内联脚本和 eval，限制连接、框架、对象和 worker；/docs 使用独立策略。
@@ -45,7 +45,7 @@ V2.0.1 尚未发布，V2.0.0 Release 资产保持不变。
 - **文档与测试**：README、架构、迁移、安全、开发、路线图和阶段报告；完整 pytest、Node 前端、移动端契约、tsc 与 compileall。
 - **合并与推送**：测试通过后以 --no-ff 合并到 main 并正常推送；不创建 V2.0.1 Release，不重建发布资产，除非改动确实影响安装产物并通过构建/升级测试。
 
-本机当前状态：代码、测试、main 合并和推送（fe27dd1）均已完成，GitHub Actions 成功；pytest 191 passed、1 skipped；Node 前端、移动端契约、tsc、compileall 通过；Windows 构建与安装/升级验收完成；干净 Windows 虚拟机验收仍未执行。
+本机当前状态：稳定性代码已合入并推送 main（fe27dd1），文档同步到 fc6db0a；2.0.1 版本号已统一，候选产物位于 dist/release-candidate/v2.0.1/。完整 pytest 195 passed、1 skipped；Node 前端、移动端契约、tsc、compileall 通过；打包后 AI 28/28、真实 WebView2 UI 22/22；安装、V2.0.0→V2.0.1 覆盖升级、卸载/重装数据保留均通过。干净 Windows 虚拟机验收和代码签名仍未执行，二者是正式发布阻塞项。
 
 ## 下一步候选
 

@@ -4,7 +4,7 @@
 
 Hephaestus（赫淮斯托斯）是一个使用 Python、FastAPI、SQLite 和 pywebview 构建的本地笔记项目。它提供浏览器中的 Web 版，也提供无需浏览器、双击即用的 Windows 桌面版；V2.0.0 在 Windows 桌面端加入 AI 工作区、助手人格和本地 AI 会话。笔记、标签和界面状态默认写入本机 SQLite 数据库，不上传云端。
 
-> **当前稳定版仍是 V2.0.0。** V2.0.1 稳定性加固已完成本机验证并推送到远程 `main`（fe27dd1），GitHub Actions 已通过；V2.0.1 尚未创建 GitHub Release，V2.0.0 的 Release 资产未改动。加固范围见 [CHANGELOG.md](CHANGELOG.md) 的“V2.0.1 — 开发中”。
+> **当前稳定版仍是 V2.0.0；V2.0.1 处于发布候选阶段。** 版本号已升级到 2.0.1，并在 `dist/release-candidate/v2.0.1/` 完成 Windows 候选构建与完整回归（pytest 195 passed / 1 skipped、V2.0.0→V2.0.1 升级保留、打包后 AI 28/28、真实 WebView2 UI 22/22）。V2.0.1 尚未创建 GitHub Release，公开下载仍指向 V2.0.0；V2.0.0 Release 资产未改动。详见[候选报告](docs/reports/2026-12-02-v2.0.1-release-candidate-report.md)。
 
 [![Tests](https://github.com/jionbobby-commits/Hephaestus/actions/workflows/tests.yml/badge.svg)](https://github.com/jionbobby-commits/Hephaestus/actions/workflows/tests.yml)
 [![Version](https://img.shields.io/badge/version-2.0.0-1f7a4a)](https://github.com/jionbobby-commits/Hephaestus/releases)
@@ -270,7 +270,7 @@ npx tsc --noEmit
 - tests/test_v2_ai_chat.py：锁生命周期、客户端断线、停止后重发、生成中删除会话、Provider 坏响应、1200 段长流式输出完整性。
 - tests/test_windows_stability.py：真实 headless 子进程反复启停、损坏/锁定数据库、数据目录不可用、端口释放和启动失败 JSON。
 
-V2.0.1 本机结果：pytest 191 passed、1 skipped（非 Windows 分支的 DPAPI 用例），Node 前端 15 项、移动端契约 6 项、tsc 与 compileall 通过。跳过项不是用删除或跳过测试制造的通过。
+V2.0.1 发布候选本机结果：pytest 195 passed、1 skipped（非 Windows 分支的 DPAPI 用例）、1 个既有 Starlette 弃用警告；Node 前端 15 项、移动端契约 6 项、tsc 与 compileall 通过；打包后 AI 验收 28/28，真实 WebView2 UI 验收 22/22，安装包测试覆盖 V2.0.0→V2.0.1 升级及卸载/重装数据保留。跳过项不是用删除或跳过测试制造的通过。
 
 V2.0.0 本机执行结果见 [docs/release-notes-2.0.0.md](docs/release-notes-2.0.0.md)。
 
@@ -344,7 +344,7 @@ tools/
 
 ## 版本更新记录
 
-- **V2.0.1（开发中，未发布）**：会话锁引用计数与回收、应用 CSP/安全响应头、AI 流式断线与生成中删除会话修复、SQLite 备份/校验/恢复模块、数据库 503 错误边界、桌面启动预检、Windows 稳定性与性能基线测试。版本号和 Release 资产仍保持 V2.0.0，待验收后再发布。
+- **V2.0.1（发布候选，未正式发布）**：版本号升级至 2.0.1；会话锁引用计数与回收、应用 CSP/安全响应头、AI 流式断线与生成中删除会话修复、SQLite 备份/校验/恢复模块、数据库 503 错误边界、桌面启动预检、Windows 稳定性与性能基线测试。已在独立目录完成 onedir、onefile、安装包和 SHA256 候选构建，并完成完整回归、V2.0.0→V2.0.1 升级与真实 WebView2 验收；尚未创建 GitHub Release，V2.0.0 Release 资产保持不变。
 - **V2.0.0**：将 C1、C1.1、C2、C3 合并到 main；新增 Windows AI 工作区、助手人格、桌面 capability token 桥接和 V2 数据层；全新空桌面库自动建立 V2 结构，旧库不自动迁移。
 - **V1.3.0**：固定桌面布局与内部滚动；新增 Web 页面 Windows 下载入口和 /api/release；完善 README、第三方声明、变更记录与发布材料。
 - **V1.2.1**：修复启动后健康检查误报，增加健康检查回归测试；安装包、便携版和单文件版同步更新。
