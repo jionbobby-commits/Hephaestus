@@ -31,7 +31,7 @@ V2.0.1 只做稳定性、安全与文档加固，不改变产品范围；V2.0.0 
 - 统一版本号为 2.0.1：VERSION、app/version.py（APP_VERSION）、desktop/__init__.py、build/version_info.txt、installer/Hephaestus.iss 与相关测试断言；FastAPI 应用版本改用 APP_VERSION。
 - app/release.py 继续把公开下载清单固定为已发布的 V2.0.0（LATEST_PUBLISHED_VERSION），避免 /api/release 在 V2.0.1 Release 创建前指向不存在的资产；创建正式 Release 后再单独更新。
 - 候选产物位于 dist/release-candidate/v2.0.1/（不发布、不覆盖 V2.0.0 资产）：
-  - Hephaestus-Setup-2.0.1.exe，22,652,355 字节，SHA256 6753261c58fe42bbc450d9ab19b2204cf0175e0d0e74e4021aa10185786fe27b。
+  - Hephaestus-Setup-2.0.1.exe，22,652,722 字节，SHA256 7fff618880072d51f0c317ca24d86db7ea4b25d521795f7c82a3b47d9342a978。
   - Hephaestus-Portable-2.0.1.zip，24,864,624 字节，SHA256 7999437933656dc4951b0ff008ab0e5c3db842a4054d11b15f657992b54675ee。
   - Hephaestus-2.0.1-onefile.exe，24,533,374 字节，SHA256 f217a2936afd6d54811a4f3e3495e72b32e1c4ed18fb92e27f099d9cdd2dde4f。
 - 新增 tests/test_release_metadata.py，校验应用版本、VERSION 文件、桌面版本、Windows 版本资源和安装脚本一致，同时确认公开下载清单仍为 V2.0.0。

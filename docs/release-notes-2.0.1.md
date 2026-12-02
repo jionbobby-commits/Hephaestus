@@ -20,7 +20,7 @@ V2.0.1 是稳定性、安全与文档修订，不改变产品范围，不修改�
 
 | 文件 | 大小（字节） | SHA256 |
 |---|---:|---|
-| Hephaestus-Setup-2.0.1.exe | 22,652,355 | 6753261c58fe42bbc450d9ab19b2204cf0175e0d0e74e4021aa10185786fe27b |
+| Hephaestus-Setup-2.0.1.exe | 22,652,722 | 7fff618880072d51f0c317ca24d86db7ea4b25d521795f7c82a3b47d9342a978 |
 | Hephaestus-Portable-2.0.1.zip | 24,864,624 | 7999437933656dc4951b0ff008ab0e5c3db842a4054d11b15f657992b54675ee |
 | Hephaestus-2.0.1-onefile.exe | 24,533,374 | f217a2936afd6d54811a4f3e3495e72b32e1c4ed18fb92e27f099d9cdd2dde4f |
 
