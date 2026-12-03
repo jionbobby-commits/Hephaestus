@@ -45,7 +45,7 @@ V2.0.1 已完成版本升级、Windows 候选构建与完整回归，但尚未�
 - **文档与测试**：README、架构、迁移、安全、开发、路线图和阶段报告；完整 pytest、Node 前端、移动端契约、tsc 与 compileall。
 - **合并与推送**：测试通过后以 --no-ff 合并到 main 并正常推送；不创建 V2.0.1 Release，不重建发布资产，除非改动确实影响安装产物并通过构建/升级测试。
 
-本机当前状态：稳定性代码已合入并推送 main（fe27dd1），文档同步到 fc6db0a；2.0.1 版本号已统一，候选产物位于 dist/release-candidate/v2.0.1/。完整 pytest 195 passed、1 skipped；Node 前端、移动端契约、tsc、compileall 通过；打包后 AI 28/28、真实 WebView2 UI 22/22；安装、V2.0.0→V2.0.1 覆盖升级、卸载/重装数据保留均通过。干净 Windows 虚拟机验收和代码签名仍未执行，二者是正式发布阻塞项。
+本机当前状态：远程 main 为 1da9c3a（候选提交已推送，GitHub Actions 运行 46891079328 成功），本地在 1da9c3a 之上新增 2026-12-03 文档与报告提交；2.0.1 版本号已统一，候选产物位于 dist/release-candidate/v2.0.1/。完整 pytest 195 passed、1 skipped；Node 前端、移动端契约、tsc、compileall 通过；打包后 AI 28/28、真实 WebView2 UI 22/22；安装、V2.0.0→V2.0.1 覆盖升级、卸载/重装数据保留均通过。2026-12-03 复核确认 SHA256SUMS 匹配、候选 EXE 自检通过、定向安全/备份/AI 测试 77 passed、真实用户库未改动。干净 Windows 虚拟机验收和代码签名仍未执行，二者是正式发布阻塞项。
 
 ## 下一步候选
 

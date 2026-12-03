@@ -1,6 +1,6 @@
 # Hephaestus V2.0 文档
 
-本目录保存 V2.0 跨平台升级的阶段文档。V2.0.0 已于 2026-11-29 发布；阶段 A、B1、B2、B3、C1、C1.1、C2 与 C3 已实现。C3 完成 AI 聊天工作台、可配置人格与 Windows 桌面桥接。V2.0.1 的稳定性代码已合入并推送 main（fe27dd1，后续文档到 fc6db0a）；2.0.1 发布候选已完成版本升级、Windows 构建和完整回归，但尚未创建 Release，也未修改真实用户数据库。
+本目录保存 V2.0 跨平台升级的阶段文档。V2.0.0 已于 2026-11-29 发布；阶段 A、B1、B2、B3、C1、C1.1、C2 与 C3 已实现。C3 完成 AI 聊天工作台、可配置人格与 Windows 桌面桥接。V2.0.1 的稳定性代码已合入并推送 main（fe27dd1，后续文档与候选提交到 1da9c3a，远程 CI 46891079328 成功）；2.0.1 发布候选已完成版本升级、Windows 构建和完整回归，但尚未创建 Release，也未修改真实用户数据库。
 
 | 文档 | 内容 |
 |---|---|
@@ -34,9 +34,9 @@
 ## 当前状态
 
 - V2.0.0 稳定版：main 4e24b84，tag v2.0.0；GitHub Release 包含安装包、便携版、单文件版和 SHA256SUMS。
-- V2.0.1：稳定性代码 b0a30cd、合并 47c886d、报告 fe27dd1，基于 4e24b84；只做稳定性、安全和文档，不改变产品范围。当前 2.0.1 发布候选把版本号统一到 2.0.1，并在 dist/release-candidate/v2.0.1/ 完成 Windows 构建；尚未创建 Release，详见候选报告。
+- V2.0.1：稳定性代码 b0a30cd、合并 47c886d、报告 fe27dd1，基于 4e24b84；只做稳定性、安全和文档，不改变产品范围。当前 2.0.1 发布候选把版本号统一到 2.0.1，并在 dist/release-candidate/v2.0.1/ 完成 Windows 构建；候选提交已推送至 main 1da9c3a；尚未创建 Release，详见候选报告与发布准备报告。
 - V2.0.0 基线测试：159 项 Python 测试，Windows 158 passed + 1 skipped；前端 DataPort Node 8 项、聊天 Node 5 项、移动端契约 6 项，tsc --noEmit 通过。
-- V2.0.1 候选本机完整测试：pytest 195 passed、1 skipped（非 Windows 分支的 DPAPI 用例）、1 个既有 Starlette 弃用警告；Node 前端 15 项、移动端契约 6 项、tsc --noEmit 与 compileall 通过；打包后 AI 28/28、真实 WebView2 UI 22/22。
+- V2.0.1 候选本机完整测试：pytest 195 passed、1 skipped（非 Windows 分支的 DPAPI 用例）、1 个既有 Starlette 弃用警告；Node 前端 15 项、移动端契约 6 项、tsc --noEmit 与 compileall 通过；打包后 AI 28/28、真实 WebView2 UI 22/22。2026-12-03 复核：候选产物 SHA256SUMS 匹配，安装/升级/卸载回归 3 项通过，安全/备份/AI 定向测试 77 passed、1 skipped，真实用户库未改动。
 - V2.0.1 专项测试：AI 聊天 tests/test_v2_ai_chat.py 39 项（含 1200 段长流式输出）；数据库备份 9 项；安全头 4 项；Windows 稳定性 6 项；数据库连接/锁/性能基线已完成，无无界增长。完整数字见阶段报告。
 - V2.0.1 加固内容：会话锁引用计数与删除回收；CSP 和浏览器安全头；Markdown 链接白名单与原始 HTML 转义；SSE 断开/停止/生成中删除/异常 Provider 处理；SQLite 在线备份、校验、恢复前安全副本和原子替换；数据库 503 错误边界与桌面启动预检。
 - 真实用户数据：frontend_state 1 行（7 条笔记、4 个标签）；notes 表 0 行；真实库 SHA256 仍为 e16595...，未执行真实迁移、未修改用户数据。
@@ -48,7 +48,7 @@
 ## 平台与不在范围
 
 - Windows 10/11 x64 桌面端：已完成源码、打包、安装包和 C3 AI 工作区本机验收。
-- macOS、Linux：桌面封装尚未构建和验收；现有代码未声明支持。
+- macOS、Linux：桌面封装尚未构建和验收；现有代码未声明支持，AI 桌面桥接与 Keychain/keyring 也未在真实系统验证。
 - Android/iOS：只有 DataPort 契约和测试，没有原生应用或原生 AI 桥接。
 - 云同步、账号、多用户协作、远程访问不在当前范围；传统笔记 API 没有身份认证。
 - 自动更新、代码签名和干净 Windows 虚拟机验收仍未完成。

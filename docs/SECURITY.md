@@ -70,6 +70,13 @@ font-src 'self' data:; connect-src 'self'; worker-src 'none'
 - 没有代码签名；Windows SmartScreen 可能提示未知发布者，请核对 Release 的 SHA256。
 - 未在干净 Windows 虚拟机、真实缺少 WebView2 的机器或断网/磁盘写满的物理机上完成全部验收；相关限制在阶段报告中如实记录。
 
+## 2026-12-03 复核
+
+- 对候选安装包、便携版和 onefile 执行 SHA256SUMS 校验，全部匹配；onedir 与 onefile 的 `--version` 均为 2.0.1，`--self-test` 均通过。
+- 代码审查确认 capability token 只存在于进程内存和 pywebview 原生桥，不写入 URL、SQLite、localStorage 或日志；AI 请求通过 `X-Hephaestus-Capability` 请求头传递。
+- 卸载程序没有 `[UninstallDelete]`，数据库位于安装目录之外；备份/恢复路径先校验再原子替换，失败不会覆盖原库。
+- 本次复核未发现新的高危问题；未进行第三方渗透测试、代码签名验证或干净 Windows 虚拟机验收，结论仅覆盖本机候选构建与代码审查范围。
+
 ## 报告安全问题
 
 请通过 GitHub Issues（https://github.com/jionbobby-commits/Hephaestus/issues）说明影响范围，不要在公开 Issue 中粘贴真实笔记、数据库、密钥或可直接利用的完整细节。项目没有单独的 security 邮箱；在维护者确认前请不要公开利用代码。
