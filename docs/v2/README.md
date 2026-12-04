@@ -1,6 +1,6 @@
 # Hephaestus V2.0 文档
 
-本目录保存 V2.0 跨平台升级的阶段文档。V2.0.0 已于 2026-11-29 发布；阶段 A、B1、B2、B3、C1、C1.1、C2 与 C3 已实现。C3 完成 AI 聊天工作台、可配置人格与 Windows 桌面桥接。V2.0.1 的稳定性代码已合入并推送 main（fe27dd1，后续文档与候选提交到 1da9c3a，远程 CI 46891079328 成功）；2.0.1 发布候选已完成版本升级、Windows 构建和完整回归，但尚未创建 Release，也未修改真实用户数据库。
+本目录保存 V2.0 跨平台升级的阶段文档。V2.0.0 已于 2026-11-29 发布；阶段 A、B1、B2、B3、C1、C1.1、C2 与 C3 已实现。C3 完成 AI 聊天工作台、可配置人格与 Windows 桌面桥接。V2.0.1 的稳定性代码已合入并推送 main（45e4acb，远程 CI 47101496456 成功）；2026-12-04 基于该提交重建 Windows 候选并完成最终回归，但尚未创建 Release，也未修改真实用户数据库。
 
 | 文档 | 内容 |
 |---|---|
@@ -30,13 +30,14 @@
 | [24-c2-chat-architecture.md](24-c2-chat-architecture.md) | C2 对话数据模型、Capability Token、流式协议、API 与限制 |
 | [25-phase-c2-report.md](25-phase-c2-report.md) | C2 阶段总报告、18 项要求覆盖、测试结果与验收请求 |
 | [C3-completion-report.md](C3-completion-report.md) | C3 AI 聊天工作台、人格、桌面桥接、安全与测试总报告 |
+| [2026-12-04 最终验证报告](../reports/2026-12-04-v2.0.1-final-validation-report.md) | V2.0.1 候选重建、全量测试、签名/环境与发布条件 |
 
 ## 当前状态
 
 - V2.0.0 稳定版：main 4e24b84，tag v2.0.0；GitHub Release 包含安装包、便携版、单文件版和 SHA256SUMS。
-- V2.0.1：稳定性代码 b0a30cd、合并 47c886d、报告 fe27dd1，基于 4e24b84；只做稳定性、安全和文档，不改变产品范围。当前 2.0.1 发布候选把版本号统一到 2.0.1，并在 dist/release-candidate/v2.0.1/ 完成 Windows 构建；候选提交已推送至 main 1da9c3a；尚未创建 Release，详见候选报告与发布准备报告。
+- V2.0.1：稳定性代码 b0a30cd、合并 47c886d、报告 fe27dd1，基于 4e24b84；只做稳定性、安全和文档，不改变产品范围。当前 2.0.1 候选把版本号统一到 2.0.1，并于 2026-12-04 基于 main 45e4acb 在 dist/release-candidate/v2.0.1/ 重建 Windows 产物；尚未创建 Release，详见候选报告、发布准备报告与最终验证报告。
 - V2.0.0 基线测试：159 项 Python 测试，Windows 158 passed + 1 skipped；前端 DataPort Node 8 项、聊天 Node 5 项、移动端契约 6 项，tsc --noEmit 通过。
-- V2.0.1 候选本机完整测试：pytest 195 passed、1 skipped（非 Windows 分支的 DPAPI 用例）、1 个既有 Starlette 弃用警告；Node 前端 15 项、移动端契约 6 项、tsc --noEmit 与 compileall 通过；打包后 AI 28/28、真实 WebView2 UI 22/22。2026-12-03 复核：候选产物 SHA256SUMS 匹配，安装/升级/卸载回归 3 项通过，安全/备份/AI 定向测试 77 passed、1 skipped，真实用户库未改动。
+- V2.0.1 候选本机完整测试（2026-12-04 重建）：pytest 195 passed、1 skipped（非 Windows 分支的 DPAPI 用例）、1 个既有 Starlette 弃用警告，耗时 255.35s；Node 前端 15 项、移动端契约 6 项、tsc --noEmit 与 compileall 通过；安装包测试 3 passed（29.56s）；打包后 AI 28/28、真实 WebView2 UI 22/22；安全/备份/AI 定向测试 77 passed、1 skipped；安装后的 docs/windows-desktop.md 与 VERSION 和仓库一致；真实用户库未改动。
 - V2.0.1 专项测试：AI 聊天 tests/test_v2_ai_chat.py 39 项（含 1200 段长流式输出）；数据库备份 9 项；安全头 4 项；Windows 稳定性 6 项；数据库连接/锁/性能基线已完成，无无界增长。完整数字见阶段报告。
 - V2.0.1 加固内容：会话锁引用计数与删除回收；CSP 和浏览器安全头；Markdown 链接白名单与原始 HTML 转义；SSE 断开/停止/生成中删除/异常 Provider 处理；SQLite 在线备份、校验、恢复前安全副本和原子替换；数据库 503 错误边界与桌面启动预检。
 - 真实用户数据：frontend_state 1 行（7 条笔记、4 个标签）；notes 表 0 行；真实库 SHA256 仍为 e16595...，未执行真实迁移、未修改用户数据。

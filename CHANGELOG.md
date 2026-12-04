@@ -2,7 +2,7 @@
 
 本项目遵循语义化版本号的主次修订思路；Windows 安装包、便携版和单文件版使用同一版本号。
 
-## V2.0.1 — 发布候选（2026-12-02，2026-12-03 复核，未正式发布）
+## V2.0.1 — 发布候选（2026-12-02，2026-12-03 复核，2026-12-04 最终验证，未正式发布）
 
 V2.0.1 只做稳定性、安全与文档加固，不改变产品范围；V2.0.0 的 Release 资产保持不变。
 
@@ -31,23 +31,31 @@ V2.0.1 只做稳定性、安全与文档加固，不改变产品范围；V2.0.0 
 - 统一版本号为 2.0.1：VERSION、app/version.py（APP_VERSION）、desktop/__init__.py、build/version_info.txt、installer/Hephaestus.iss 与相关测试断言；FastAPI 应用版本改用 APP_VERSION。
 - app/release.py 继续把公开下载清单固定为已发布的 V2.0.0（LATEST_PUBLISHED_VERSION），避免 /api/release 在 V2.0.1 Release 创建前指向不存在的资产；创建正式 Release 后再单独更新。
 - 候选产物位于 dist/release-candidate/v2.0.1/（不发布、不覆盖 V2.0.0 资产）：
-  - Hephaestus-Setup-2.0.1.exe，22,652,722 字节，SHA256 7fff618880072d51f0c317ca24d86db7ea4b25d521795f7c82a3b47d9342a978。
-  - Hephaestus-Portable-2.0.1.zip，24,864,624 字节，SHA256 7999437933656dc4951b0ff008ab0e5c3db842a4054d11b15f657992b54675ee。
-  - Hephaestus-2.0.1-onefile.exe，24,533,374 字节，SHA256 f217a2936afd6d54811a4f3e3495e72b32e1c4ed18fb92e27f099d9cdd2dde4f。
+  - Hephaestus-Setup-2.0.1.exe，22,648,672 字节，SHA256 77e8aa79d5f94e11c2c3f6cbab1bb6780bebbaa912e483e3d6baa557d0aa301e。
+  - Hephaestus-Portable-2.0.1.zip，24,862,360 字节，SHA256 d15ef221d2c4acae3bc28d2e46143762587188643ef50f528cd20fcf52d38d09。
+  - Hephaestus-2.0.1-onefile.exe，24,535,884 字节，SHA256 a2c16e3890fbc07907ea24a580d1fbeb008c63f900a43bae485bdf6ef13299d9。
 - 新增 tests/test_release_metadata.py，校验应用版本、VERSION 文件、桌面版本、Windows 版本资源和安装脚本一致，同时确认公开下载清单仍为 V2.0.0。
 
 ### 发布状态
 
-- V2.0.1 的稳定性代码与候选提交已在 main：b0a30cd、47c886d、fe27dd1、15adef2、fc6db0a、2808ff7、592f62a、bf4457f、ed7b5c0、1da9c3a。远程 main 已确认是 1da9c3a，GitHub Actions Tests 运行 46891079328 成功。
-- 候选构建基于 1da9c3a，完成安装、V2.0.0→V2.0.1 覆盖升级、卸载/重装数据保留、打包 AI 能力和真实 WebView2 UI 验收；这些构建是发布候选，不是正式发布资产。
+- V2.0.1 的稳定性代码与文档提交已在 main：b0a30cd、47c886d、fe27dd1、15adef2、fc6db0a、2808ff7、592f62a、bf4457f、ed7b5c0、1da9c3a、45e4acb。远程 main 已确认是 45e4acb，GitHub Actions Tests 运行 47101496456 成功。
+- 候选构建于 2026-12-04 基于 45e4acb 重建，完成安装、V2.0.0→V2.0.1 覆盖升级、卸载/重装数据保留、打包 AI 能力和真实 WebView2 UI 验收；这些构建是发布候选，不是正式发布资产。
 - 尚未创建 V2.0.1 GitHub Release，未替换 V2.0.0 发布资产。干净 Windows 虚拟机（无 Python、无开发工具）验收仍未执行；代码签名仍未配置。这两项是正式发布前的阻塞事项。
 
 ### 2026-12-03 复核
 
 - 候选产物 SHA256SUMS 全部匹配；onedir 与 onefile 的 --version 均为 2.0.1，--self-test 均通过；安装、覆盖升级、卸载/重装数据保留回归 3 项通过。
 - 完整 pytest 195 passed、1 skipped、1 warning（251.42s），其中安全头、备份、AI 安全与流式可靠性定向用例 77 passed、1 skipped；真实用户数据库 SHA256 保持不变。
-- 候选产物早于本次文档更新；正式发布前应重新构建安装包并复核 SHA256SUMS。
+- 2026-12-04 已基于 main 45e4acb 重建候选；本次仅更新文档与报告，不改变产品代码，产物仍对应当前 main。正式发布前若代码或包内文档再次变化，应重新构建并复核 SHA256SUMS。
 - 新增 docs/reports/2026-12-03-v2.0.1-release-readiness-report.md，记录 Git 同步、CI、候选产物、安全复核、跨平台状态和正式发布门槛。
+
+### 2026-12-04 最终验证
+
+- 基于 main 45e4acb 重建 onedir、onefile、安装包、portable ZIP 和 SHA256SUMS；安装包 22,648,672 字节，portable 24,862,360 字节，onefile 24,535,884 字节。
+- 完整 pytest 195 passed、1 skipped、1 warning（255.35s）；安装包测试 3 passed（29.56s）；Node 前端 15 项、移动端契约 6 项、tsc --noEmit 与 compileall 通过；打包后 AI 28/28；真实 WebView2 UI 主流程 22/22、重开 9 项检查全部通过。
+- 安装后的 docs/windows-desktop.md 与 VERSION 和仓库一致；安装包按设计不包含 README，避免包内文档与仓库版本不一致。
+- 真实用户数据库 SHA256 仍为 e16595ccf1da0739d40a840ecb71557918d9d416f6a9b470fc9d36bf27aa8ef4，未迁移、未覆盖、未恢复。
+- 代码签名仍未配置；未发现可用的干净 Windows 虚拟机或 Windows Sandbox。GitHub 认证已安装并配置 GCM 3.0.2，浏览器 OAuth 完成情况与最终推送状态见 docs/reports/2026-12-04-v2.0.1-final-validation-report.md。
 
 ## V2.0.0 — 2026-11-29
 

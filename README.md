@@ -4,7 +4,7 @@
 
 Hephaestus（赫淮斯托斯）是一个使用 Python、FastAPI、SQLite 和 pywebview 构建的本地笔记项目。它提供浏览器中的 Web 版，也提供无需浏览器、双击即用的 Windows 桌面版；V2.0.0 在 Windows 桌面端加入 AI 工作区、助手人格和本地 AI 会话。笔记、标签和界面状态默认写入本机 SQLite 数据库，不上传云端。
 
-> **当前稳定版仍是 V2.0.0；V2.0.1 处于发布候选阶段。** 版本号已升级到 2.0.1，并在 `dist/release-candidate/v2.0.1/` 完成 Windows 候选构建与完整回归（pytest 195 passed / 1 skipped、V2.0.0→V2.0.1 升级保留、打包后 AI 28/28、真实 WebView2 UI 22/22）。候选提交已同步到 GitHub main（1da9c3a），远程 CI 运行 46891079328 成功。V2.0.1 尚未创建 GitHub Release，公开下载仍指向 V2.0.0；V2.0.0 Release 资产未改动。干净 Windows 虚拟机验收和代码签名仍未完成。详见[候选报告](docs/reports/2026-12-02-v2.0.1-release-candidate-report.md)与[发布准备报告](docs/reports/2026-12-03-v2.0.1-release-readiness-report.md)。
+> **当前稳定版仍是 V2.0.0；V2.0.1 处于发布候选阶段。** 版本号已升级到 2.0.1，并在 `dist/release-candidate/v2.0.1/` 完成 Windows 候选重建与完整回归（pytest 195 passed / 1 skipped、V2.0.0→V2.0.1 升级保留、打包后 AI 28/28、真实 WebView2 UI 22/22）。候选源码基线 45e4acb 已同步到 GitHub main，远程 CI 运行 47101496456 成功；2026-12-04 基于该提交重建候选并完成最终回归。V2.0.1 尚未创建 GitHub Release，公开下载仍指向 V2.0.0；V2.0.0 Release 资产未改动。干净 Windows 虚拟机验收和代码签名仍未完成。详见[候选报告](docs/reports/2026-12-02-v2.0.1-release-candidate-report.md)、[发布准备报告](docs/reports/2026-12-03-v2.0.1-release-readiness-report.md)与[最终验证报告](docs/reports/2026-12-04-v2.0.1-final-validation-report.md)。
 
 [![Tests](https://github.com/jionbobby-commits/Hephaestus/actions/workflows/tests.yml/badge.svg)](https://github.com/jionbobby-commits/Hephaestus/actions/workflows/tests.yml)
 [![Version](https://img.shields.io/badge/version-2.0.0-1f7a4a)](https://github.com/jionbobby-commits/Hephaestus/releases)
@@ -264,15 +264,15 @@ npx tsc --noEmit
 - tests/test_healthcheck.py：健康检查、端口冲突、后端生命周期和误报回归。
 - tests/test_v2_*.py：V2 API、AI 安全、人格、流式会话、停止/重开、空库 bootstrap、旧库不自动迁移。
 - tests/frontend/c3_chat_ui_verify.py：真实 WebView2 的 C3 AI 验收（Mock Provider）。
-- tests/test_installer.py：静默安装、快捷方式、启动、覆盖升级、卸载保留数据、重装读取旧数据。需要先构建 dist/Hephaestus 和 dist/installer/Hephaestus-Setup-<版本>.exe；缺少产物时自动跳过。
+- tests/test_installer.py：静默安装、快捷方式、启动、覆盖升级、卸载保留数据、重装读取旧数据。会自动探测 dist/Hephaestus、dist/installer 或 dist/release-candidate/v2.0.1/；缺少产物时自动跳过。
 - tests/test_security_headers.py：应用页面严格 CSP、`/docs` 的受限策略和浏览器安全头。
 - tests/test_v2_backup.py：在线备份、完整性校验、安全副本、损坏备份拒绝、恢复失败保留原库、磁盘写满/占用分类。
 - tests/test_v2_ai_chat.py：锁生命周期、客户端断线、停止后重发、生成中删除会话、Provider 坏响应、1200 段长流式输出完整性。
 - tests/test_windows_stability.py：真实 headless 子进程反复启停、损坏/锁定数据库、数据目录不可用、端口释放和启动失败 JSON。
 
-V2.0.1 发布候选本机结果：pytest 195 passed、1 skipped（非 Windows 分支的 DPAPI 用例）、1 个既有 Starlette 弃用警告；Node 前端 15 项、移动端契约 6 项、tsc 与 compileall 通过；打包后 AI 验收 28/28，真实 WebView2 UI 验收 22/22，安装包测试覆盖 V2.0.0→V2.0.1 升级及卸载/重装数据保留。跳过项不是用删除或跳过测试制造的通过。
+V2.0.1 发布候选本机结果（2026-12-04 重建）：pytest 195 passed、1 skipped（非 Windows 分支的 DPAPI 用例）、1 个既有 Starlette 弃用警告，耗时 255.35s；Node 前端 15 项、移动端契约 6 项、tsc 与 compileall 通过；打包后 AI 验收 28/28，真实 WebView2 UI 验收 22/22，安装包测试 3 项通过（29.56s），覆盖 V2.0.0→V2.0.1 升级及卸载/重装数据保留。跳过项不是用删除或跳过测试制造的通过。
 
-2026-12-03 复核：候选产物 SHA256SUMS 全部匹配，安装、覆盖升级、卸载/重装数据保留回归 3 项通过；安全头、备份、AI 安全与流式可靠性定向测试 77 passed、1 skipped；真实用户数据库未改动。干净 Windows 虚拟机验收仍未执行。
+2026-12-04 最终复核：候选产物已从 45e4acb 重新构建，SHA256SUMS 全部匹配；安装、覆盖升级、卸载/重装数据保留回归 3 项通过；安装后的 docs/windows-desktop.md 与 VERSION 和仓库一致（安装包按设计不包含 README）；安全头、备份、AI 安全与流式可靠性定向测试 77 passed、1 skipped；真实用户数据库未改动。代码签名和干净 Windows 虚拟机验收仍未执行。
 
 V2.0.0 本机执行结果见 [docs/release-notes-2.0.0.md](docs/release-notes-2.0.0.md)。
 
@@ -346,7 +346,7 @@ tools/
 
 ## 版本更新记录
 
-- **V2.0.1（发布候选，未正式发布）**：版本号升级至 2.0.1；会话锁引用计数与回收、应用 CSP/安全响应头、AI 流式断线与生成中删除会话修复、SQLite 备份/校验/恢复模块、数据库 503 错误边界、桌面启动预检、Windows 稳定性与性能基线测试。已在独立目录完成 onedir、onefile、安装包和 SHA256 候选构建，并完成完整回归、V2.0.0→V2.0.1 升级与真实 WebView2 验收；候选提交已同步到远端 main 1da9c3a，GitHub Actions 46891079328 成功；2026-12-03 完成候选产物与安全复核，尚未创建 GitHub Release，V2.0.0 Release 资产保持不变。
+- **V2.0.1（发布候选，未正式发布）**：版本号升级至 2.0.1；会话锁引用计数与回收、应用 CSP/安全响应头、AI 流式断线与生成中删除会话修复、SQLite 备份/校验/恢复模块、数据库 503 错误边界、桌面启动预检、Windows 稳定性与性能基线测试。2026-12-04 基于 main 45e4acb 重建 onedir、onefile、安装包和 portable；完整回归 pytest 195 passed / 1 skipped、打包 AI 28/28、真实 WebView2 UI 22/22、安装包 3 项通过；对应 GitHub Actions 47101496456 成功；真实用户库未改动。尚未创建 GitHub Release，V2.0.0 Release 资产保持不变；干净 Windows 虚拟机验收和代码签名仍待完成。详见[最终验证报告](docs/reports/2026-12-04-v2.0.1-final-validation-report.md)。
 - **V2.0.0**：将 C1、C1.1、C2、C3 合并到 main；新增 Windows AI 工作区、助手人格、桌面 capability token 桥接和 V2 数据层；全新空桌面库自动建立 V2 结构，旧库不自动迁移。
 - **V1.3.0**：固定桌面布局与内部滚动；新增 Web 页面 Windows 下载入口和 /api/release；完善 README、第三方声明、变更记录与发布材料。
 - **V1.2.1**：修复启动后健康检查误报，增加健康检查回归测试；安装包、便携版和单文件版同步更新。

@@ -77,6 +77,15 @@ font-src 'self' data:; connect-src 'self'; worker-src 'none'
 - 卸载程序没有 `[UninstallDelete]`，数据库位于安装目录之外；备份/恢复路径先校验再原子替换，失败不会覆盖原库。
 - 本次复核未发现新的高危问题；未进行第三方渗透测试、代码签名验证或干净 Windows 虚拟机验收，结论仅覆盖本机候选构建与代码审查范围。
 
+## 2026-12-04 最终验证
+
+- 基于 main 45e4acb 重建安装包、portable 和 onefile；安装包 22,648,672 字节，portable 24,862,360 字节，onefile 24,535,884 字节，SHA256SUMS 全部匹配。
+- Authenticode 检查结果：安装包、onedir Hephaestus.exe 和 onefile 均为 NotSigned，没有可用代码签名证书；SmartScreen 仍可能提示未知发布者。
+- portable ZIP 中 0 个 .db 文件；安装包不包含用户数据库，卸载程序没有 [UninstallDelete]，数据库位于安装目录之外。
+- 安装后的 docs/windows-desktop.md 和 VERSION 与仓库一致；安装包按设计不包含 README。
+- 代码审查与既有测试未发现 capability token 进入 URL、SQLite、localStorage 或日志；AI 请求仍通过 X-Hephaestus-Capability 请求头传递。
+- 本次未发现新的高危问题；未进行第三方渗透测试、代码签名验证或干净 Windows 虚拟机验收，结论仅覆盖本机构建、测试和代码审查范围。
+
 ## 报告安全问题
 
 请通过 GitHub Issues（https://github.com/jionbobby-commits/Hephaestus/issues）说明影响范围，不要在公开 Issue 中粘贴真实笔记、数据库、密钥或可直接利用的完整细节。项目没有单独的 security 邮箱；在维护者确认前请不要公开利用代码。
