@@ -1,6 +1,6 @@
 # Hephaestus V2.0.1 发布候选说明
 
-日期：2026-12-02  
+日期：2026-12-04  
 状态：**发布候选（Release Candidate），尚未正式发布**  
 上一稳定版：V2.0.0（2026-11-29）
 
@@ -20,11 +20,11 @@ V2.0.1 是稳定性、安全与文档修订，不改变产品范围，不修改�
 
 | 文件 | 大小（字节） | SHA256 |
 |---|---:|---|
-| Hephaestus-Setup-2.0.1.exe | 22,652,722 | 7fff618880072d51f0c317ca24d86db7ea4b25d521795f7c82a3b47d9342a978 |
-| Hephaestus-Portable-2.0.1.zip | 24,864,624 | 7999437933656dc4951b0ff008ab0e5c3db842a4054d11b15f657992b54675ee |
-| Hephaestus-2.0.1-onefile.exe | 24,533,374 | f217a2936afd6d54811a4f3e3495e72b32e1c4ed18fb92e27f099d9cdd2dde4f |
+| Hephaestus-Setup-2.0.1.exe | 22,648,672 | 77e8aa79d5f94e11c2c3f6cbab1bb6780bebbaa912e483e3d6baa557d0aa301e |
+| Hephaestus-Portable-2.0.1.zip | 24,862,360 | d15ef221d2c4acae3bc28d2e46143762587188643ef50f528cd20fcf52d38d09 |
+| Hephaestus-2.0.1-onefile.exe | 24,535,884 | a2c16e3890fbc07907ea24a580d1fbeb008c63f900a43bae485bdf6ef13299d9 |
 
-onedir 入口为 dist/release-candidate/v2.0.1/onedir/Hephaestus/Hephaestus.exe，大小 12,174,810 字节。
+onedir 入口为 dist/release-candidate/v2.0.1/onedir/Hephaestus/Hephaestus.exe，大小 12,174,810 字节，SHA256 631ad28d47484746986dd2401fc2c57c4f4d8f9d9bd02f89cfa7a52f1828ce72；onedir 目录共 102 个文件、44,285,576 字节。
 
 ## 安装与升级
 
@@ -35,14 +35,14 @@ onedir 入口为 dist/release-candidate/v2.0.1/onedir/Hephaestus/Hephaestus.exe�
 
 ## 验证摘要
 
-- pytest：195 passed、1 skipped、1 个既有 Starlette 弃用警告。
+- pytest：195 passed、1 skipped、1 个既有 Starlette 弃用警告，耗时 255.35s；安装包测试 3 passed（29.56s）。
 - Node：聊天 7/7、DataPort 8/8、移动端契约 6/6。
 - tsc --noEmit 与 python -m compileall 通过。
 - 打包后 AI 验收 28/28；真实 WebView2 UI 验收 22/22。
-- 安装包测试覆盖首次安装、覆盖升级、卸载保留数据、重装读取数据，并校验真实用户数据库 SHA256 未变化。
+- 安装包测试覆盖首次安装、覆盖升级、卸载保留数据、重装读取数据，并校验真实用户数据库 SHA256 未变化；安装后的 docs/windows-desktop.md 与 VERSION 和仓库一致。
 - 真实用户数据库保持只读：16,384 字节，SHA256 e16595ccf1da0739d40a840ecb71557918d9d416f6a9b470fc9d36bf27aa8ef4。
 
-详细证据见 [2026-12-02 V2.0.1 发布候选报告](reports/2026-12-02-v2.0.1-release-candidate-report.md)。
+详细证据见 [2026-12-04 V2.0.1 最终验证报告](reports/2026-12-04-v2.0.1-final-validation-report.md)；更早的构建记录见 [2026-12-02 发布候选报告](reports/2026-12-02-v2.0.1-release-candidate-report.md)。
 
 ## 已知限制与发布阻塞
 
@@ -51,3 +51,4 @@ onedir 入口为 dist/release-candidate/v2.0.1/onedir/Hephaestus/Hephaestus.exe�
 - WebView2 缺失流程通过单元测试和消息检查覆盖，未在真正未安装 WebView2 的机器上执行。
 - macOS、Linux、Android、iOS 没有构建或验收；跨平台 AI Bridge 未实现。
 - 因此 V2.0.1 保持发布候选状态，不创建正式 Release，不替换 V2.0.0 资产。
+- 源码基线 45e4acb 已在远程 main；2026-12-04 新增的文档与报告提交因本机 GitHub 认证未完成而仍在本地，推送和对应 CI 尚未完成。
