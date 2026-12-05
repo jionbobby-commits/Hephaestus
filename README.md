@@ -4,7 +4,7 @@
 
 Hephaestus（赫淮斯托斯）是一个使用 Python、FastAPI、SQLite 和 pywebview 构建的本地笔记项目。它提供浏览器中的 Web 版，也提供无需浏览器、双击即用的 Windows 桌面版；V2.0.0 在 Windows 桌面端加入 AI 工作区、助手人格和本地 AI 会话。笔记、标签和界面状态默认写入本机 SQLite 数据库，不上传云端。
 
-> **当前稳定版仍是 V2.0.0；V2.0.1 处于发布候选阶段。** 版本号已升级到 2.0.1，并在 `dist/release-candidate/v2.0.1/` 完成 Windows 候选重建与完整回归（pytest 195 passed / 1 skipped、V2.0.0→V2.0.1 升级保留、打包后 AI 28/28、真实 WebView2 UI 22/22）。候选源码基线 45e4acb 已同步到 GitHub main，远程 CI 运行 47101496456 成功；2026-12-04 基于该提交重建候选并完成最终回归。V2.0.1 尚未创建 GitHub Release，公开下载仍指向 V2.0.0；V2.0.0 Release 资产未改动。干净 Windows 虚拟机验收和代码签名仍未完成。详见[候选报告](docs/reports/2026-12-02-v2.0.1-release-candidate-report.md)、[发布准备报告](docs/reports/2026-12-03-v2.0.1-release-readiness-report.md)与[最终验证报告](docs/reports/2026-12-04-v2.0.1-final-validation-report.md)。
+> **当前稳定版仍是 V2.0.0；V2.0.1 处于发布候选阶段。** 版本号已升级到 2.0.1，并在 `dist/release-candidate/v2.0.1/` 完成 Windows 候选重建与完整回归（pytest 195 passed / 1 skipped、V2.0.0→V2.0.1 升级保留、打包后 AI 28/28、真实 WebView2 UI 22/22）。候选源码基线 45e4acb 与后续四个文档提交均已同步到 GitHub main，当前远程 main 为 31d57f9，远程 CI 运行 47344011036 成功；2026-12-04 基于该基线重建候选并完成最终回归。V2.0.1 尚未创建 GitHub Release，公开下载仍指向 V2.0.0；V2.0.0 Release 资产未改动。干净 Windows 虚拟机验收和代码签名仍未完成。详见[候选报告](docs/reports/2026-12-02-v2.0.1-release-candidate-report.md)、[发布准备报告](docs/reports/2026-12-03-v2.0.1-release-readiness-report.md)、[最终验证报告](docs/reports/2026-12-04-v2.0.1-final-validation-report.md)与[交付准备报告](docs/reports/2026-12-05-v2.0.1-delivery-readiness-report.md)。
 
 [![Tests](https://github.com/jionbobby-commits/Hephaestus/actions/workflows/tests.yml/badge.svg)](https://github.com/jionbobby-commits/Hephaestus/actions/workflows/tests.yml)
 [![Version](https://img.shields.io/badge/version-2.0.0-1f7a4a)](https://github.com/jionbobby-commits/Hephaestus/releases)
@@ -346,7 +346,7 @@ tools/
 
 ## 版本更新记录
 
-- **V2.0.1（发布候选，未正式发布）**：版本号升级至 2.0.1；会话锁引用计数与回收、应用 CSP/安全响应头、AI 流式断线与生成中删除会话修复、SQLite 备份/校验/恢复模块、数据库 503 错误边界、桌面启动预检、Windows 稳定性与性能基线测试。2026-12-04 基于 main 45e4acb 重建 onedir、onefile、安装包和 portable；完整回归 pytest 195 passed / 1 skipped、打包 AI 28/28、真实 WebView2 UI 22/22、安装包 3 项通过；对应 GitHub Actions 47101496456 成功；真实用户库未改动。尚未创建 GitHub Release，V2.0.0 Release 资产保持不变；干净 Windows 虚拟机验收和代码签名仍待完成。详见[最终验证报告](docs/reports/2026-12-04-v2.0.1-final-validation-report.md)。
+- **V2.0.1（发布候选，未正式发布）**：版本号升级至 2.0.1；会话锁引用计数与回收、应用 CSP/安全响应头、AI 流式断线与生成中删除会话修复、SQLite 备份/校验/恢复模块、数据库 503 错误边界、桌面启动预检、Windows 稳定性与性能基线测试。2026-12-04 基于 main 45e4acb 重建 onedir、onefile、安装包和 portable；完整回归 pytest 195 passed / 1 skipped、打包 AI 28/28、真实 WebView2 UI 22/22、安装包 3 项通过；对应 GitHub Actions 47101496456 成功；后续文档提交已同步，当前远程 main 31d57f9，对应运行 47344011036 成功；真实用户库未改动。尚未创建 GitHub Release，V2.0.0 Release 资产保持不变；干净 Windows 虚拟机验收和代码签名仍待完成。详见[最终验证报告](docs/reports/2026-12-04-v2.0.1-final-validation-report.md)。
 - **V2.0.0**：将 C1、C1.1、C2、C3 合并到 main；新增 Windows AI 工作区、助手人格、桌面 capability token 桥接和 V2 数据层；全新空桌面库自动建立 V2 结构，旧库不自动迁移。
 - **V1.3.0**：固定桌面布局与内部滚动；新增 Web 页面 Windows 下载入口和 /api/release；完善 README、第三方声明、变更记录与发布材料。
 - **V1.2.1**：修复启动后健康检查误报，增加健康检查回归测试；安装包、便携版和单文件版同步更新。

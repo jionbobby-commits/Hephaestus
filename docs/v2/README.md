@@ -1,6 +1,6 @@
 # Hephaestus V2.0 文档
 
-本目录保存 V2.0 跨平台升级的阶段文档。V2.0.0 已于 2026-11-29 发布；阶段 A、B1、B2、B3、C1、C1.1、C2 与 C3 已实现。C3 完成 AI 聊天工作台、可配置人格与 Windows 桌面桥接。V2.0.1 的稳定性代码已合入并推送 main（45e4acb，远程 CI 47101496456 成功）；2026-12-04 基于该提交重建 Windows 候选并完成最终回归，但尚未创建 Release，也未修改真实用户数据库。
+本目录保存 V2.0 跨平台升级的阶段文档。V2.0.0 已于 2026-11-29 发布；阶段 A、B1、B2、B3、C1、C1.1、C2 与 C3 已实现。C3 完成 AI 聊天工作台、可配置人格与 Windows 桌面桥接。V2.0.1 的稳定性代码与后续文档已合入并推送 main（当前 31d57f9，远程 CI 47344011036 成功）；2026-12-04 基于 45e4acb 重建 Windows 候选并完成最终回归，2026-12-05 完成远程同步与交付复核，但尚未创建 Release，也未修改真实用户数据库。
 
 | 文档 | 内容 |
 |---|---|
@@ -31,15 +31,18 @@
 | [25-phase-c2-report.md](25-phase-c2-report.md) | C2 阶段总报告、18 项要求覆盖、测试结果与验收请求 |
 | [C3-completion-report.md](C3-completion-report.md) | C3 AI 聊天工作台、人格、桌面桥接、安全与测试总报告 |
 | [2026-12-04 最终验证报告](../reports/2026-12-04-v2.0.1-final-validation-report.md) | V2.0.1 候选重建、全量测试、签名/环境与发布条件 |
+| [2026-12-05 交付准备报告](../reports/2026-12-05-v2.0.1-delivery-readiness-report.md) | 远程同步、CI、安装包、跨平台缺口与发布阻塞 |
 
 ## 当前状态
 
 - V2.0.0 稳定版：main 4e24b84，tag v2.0.0；GitHub Release 包含安装包、便携版、单文件版和 SHA256SUMS。
-- V2.0.1：稳定性代码 b0a30cd、合并 47c886d、报告 fe27dd1，基于 4e24b84；只做稳定性、安全和文档，不改变产品范围。当前 2.0.1 候选把版本号统一到 2.0.1，并于 2026-12-04 基于 main 45e4acb 在 dist/release-candidate/v2.0.1/ 重建 Windows 产物；尚未创建 Release，详见候选报告、发布准备报告与最终验证报告。
+- V2.0.1：稳定性代码 b0a30cd、合并 47c886d、报告 fe27dd1，基于 4e24b84；只做稳定性、安全和文档，不改变产品范围。当前 2.0.1 候选把版本号统一到 2.0.1，并于 2026-12-04 基于 main 45e4acb 在 dist/release-candidate/v2.0.1/ 重建 Windows 产物；后续文档提交使远程 HEAD 到 31d57f9。尚未创建 Release，详见候选报告、发布准备报告、最终验证报告与 12-05 交付准备报告。
 - V2.0.0 基线测试：159 项 Python 测试，Windows 158 passed + 1 skipped；前端 DataPort Node 8 项、聊天 Node 5 项、移动端契约 6 项，tsc --noEmit 通过。
 - V2.0.1 候选本机完整测试（2026-12-04 重建）：pytest 195 passed、1 skipped（非 Windows 分支的 DPAPI 用例）、1 个既有 Starlette 弃用警告，耗时 255.35s；Node 前端 15 项、移动端契约 6 项、tsc --noEmit 与 compileall 通过；安装包测试 3 passed（29.56s）；打包后 AI 28/28、真实 WebView2 UI 22/22；安全/备份/AI 定向测试 77 passed、1 skipped；安装后的 docs/windows-desktop.md 与 VERSION 和仓库一致；真实用户库未改动。
 - V2.0.1 专项测试：AI 聊天 tests/test_v2_ai_chat.py 39 项（含 1200 段长流式输出）；数据库备份 9 项；安全头 4 项；Windows 稳定性 6 项；数据库连接/锁/性能基线已完成，无无界增长。完整数字见阶段报告。
 - V2.0.1 加固内容：会话锁引用计数与删除回收；CSP 和浏览器安全头；Markdown 链接白名单与原始 HTML 转义；SSE 断开/停止/生成中删除/异常 Provider 处理；SQLite 在线备份、校验、恢复前安全副本和原子替换；数据库 503 错误边界与桌面启动预检。
+- 2026-12-05 复核：main 与 origin/main 均为 31d57f9，15 个受保护提交存在；GitHub Actions run 47344011036（head 31d57f9，单 test job）success；候选 SHA256SUMS 全部匹配；安装包、onefile、onedir 均 NotSigned；干净 Windows 环境验收未执行；真实用户库未改动。
+- 能力边界：发布包没有用户可用的备份/恢复入口，SQLite 备份/校验/恢复仅为开发者 CLI app/v2/backup.py；attachments 只保存元数据，没有上传端点和文件持久化流程。
 - 真实用户数据：frontend_state 1 行（7 条笔记、4 个标签）；notes 表 0 行；真实库 SHA256 仍为 e16595...，未执行真实迁移、未修改用户数据。
 - B1 已在独立副本上完成迁移、完整性、幂等、备份恢复演练；B3 已完成真实数据只读盘点、副本迁移、逐字段校验、回滚演练和迁移副本 UI 验收。
 - C1/C1.1 已完成 Provider 抽象、Ollama/OpenAI 兼容适配器、密钥托管、SSRF 与 Host/Origin 边界；C2 已完成 Capability Token、Conversation/Message 契约、流式/停止/重新生成和对话 API；C3 已完成 AI 聊天工作台、人格和 Windows pywebview 桥接。
@@ -48,7 +51,7 @@
 
 ## 平台与不在范围
 
-- Windows 10/11 x64 桌面端：已完成源码、打包、安装包和 C3 AI 工作区本机验收。
+- Windows 10/11 x64 桌面端：已完成源码、打包、安装包和 C3 AI 工作区本机验收；干净 Windows 环境验收尚未执行。
 - macOS、Linux：桌面封装尚未构建和验收；现有代码未声明支持，AI 桌面桥接与 Keychain/keyring 也未在真实系统验证。
 - Android/iOS：只有 DataPort 契约和测试，没有原生应用或原生 AI 桥接。
 - 云同步、账号、多用户协作、远程访问不在当前范围；传统笔记 API 没有身份认证。
@@ -59,4 +62,5 @@
 1. 是否授权执行真实库迁移，并确定迁移窗口、操作人与备份位置。
 2. 是否接受 B3 已知限制（无独立冲突中心、5MB 配额、多标签页、未做断电/磁盘写满物理测试）。
 3. 是否提供 macOS/Xcode/Apple 签名、Linux、Android 构建环境（阶段 G）。
-4. 是否发布 V2.0.1 补丁 Release；候选构建、完整回归、安装包与 V2.0.0→V2.0.1 升级验证已通过，但代码签名和干净 Windows 虚拟机验收仍未完成，发布仍需明确授权。
+4. 是否发布 V2.0.1 补丁 Release；候选构建、完整回归、安装包与 V2.0.0→V2.0.1 升级验证已通过，当前 main/origin 为 31d57f9，CI 47344011036 成功；但代码签名和干净 Windows 虚拟机验收仍未完成，发布仍需明确授权。
+5. 是否接受发布包暂不提供用户可见的备份/恢复入口，以及附件仅元数据、macOS/Linux/Android/iOS 未构建这些已记录的能力缺口。

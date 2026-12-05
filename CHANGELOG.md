@@ -2,7 +2,7 @@
 
 本项目遵循语义化版本号的主次修订思路；Windows 安装包、便携版和单文件版使用同一版本号。
 
-## V2.0.1 — 发布候选（2026-12-02，2026-12-03 复核，2026-12-04 最终验证，未正式发布）
+## V2.0.1 — 发布候选（2026-12-02，2026-12-03 复核，2026-12-04 最终验证，2026-12-05 交付复核，未正式发布）
 
 V2.0.1 只做稳定性、安全与文档加固，不改变产品范围；V2.0.0 的 Release 资产保持不变。
 
@@ -38,7 +38,7 @@ V2.0.1 只做稳定性、安全与文档加固，不改变产品范围；V2.0.0 
 
 ### 发布状态
 
-- V2.0.1 的稳定性代码与文档提交已在 main：b0a30cd、47c886d、fe27dd1、15adef2、fc6db0a、2808ff7、592f62a、bf4457f、ed7b5c0、1da9c3a、45e4acb。远程 main 已确认是 45e4acb，GitHub Actions Tests 运行 47101496456 成功。
+- V2.0.1 的稳定性代码与文档提交已在 main：b0a30cd、47c886d、fe27dd1、15adef2、fc6db0a、2808ff7、592f62a、bf4457f、ed7b5c0、1da9c3a、45e4acb。截至 2026-12-04，远程 main 为 45e4acb，GitHub Actions Tests 运行 47101496456 成功。
 - 候选构建于 2026-12-04 基于 45e4acb 重建，完成安装、V2.0.0→V2.0.1 覆盖升级、卸载/重装数据保留、打包 AI 能力和真实 WebView2 UI 验收；这些构建是发布候选，不是正式发布资产。
 - 尚未创建 V2.0.1 GitHub Release，未替换 V2.0.0 发布资产。干净 Windows 虚拟机（无 Python、无开发工具）验收仍未执行；代码签名仍未配置。这两项是正式发布前的阻塞事项。
 
@@ -56,6 +56,15 @@ V2.0.1 只做稳定性、安全与文档加固，不改变产品范围；V2.0.0 
 - 安装后的 docs/windows-desktop.md 与 VERSION 和仓库一致；安装包按设计不包含 README，避免包内文档与仓库版本不一致。
 - 真实用户数据库 SHA256 仍为 e16595ccf1da0739d40a840ecb71557918d9d416f6a9b470fc9d36bf27aa8ef4，未迁移、未覆盖、未恢复。
 - 代码签名仍未配置；未发现可用的干净 Windows 虚拟机或 Windows Sandbox。GitHub 认证已安装并配置 GCM 3.0.2，浏览器 OAuth 完成情况与最终推送状态见 docs/reports/2026-12-04-v2.0.1-final-validation-report.md。
+
+### 2026-12-05 交付复核
+
+- main 与 origin/main 均为 31d57f9；12-04 的四个文档提交已全部推送，15 个受保护提交仍存在；工作区干净，Git bundle 校验通过。
+- GitHub Actions Tests 运行 47344011036（head 31d57f9）success，1 个 test job；该工作流只在 Ubuntu/Python 3.12 跑 pytest，不构建 Windows 安装包。
+- 最终候选包未变化：安装包 22,648,672 字节、Portable 24,862,360 字节、onefile 24,535,884 字节、onedir EXE 12,174,810 字节；安装包、onefile、onedir 均 NotSigned。
+- 干净 Windows 环境验收仍未执行；docs/vm-verification-checklist.md 已更新到 V2.0.1，并补充 6 项 AI 与 3 项备份/恢复用例，实际结果仍全部为待执行。
+- 已知能力缺口：发布包没有用户可用的备份/恢复入口（只有开发者 CLI）；附件只保存元数据，没有上传与持久化流程；macOS/Linux/Android/iOS 没有构建或原生工程。
+- 未能完成 GitHub 认证，因此今天没有新增推送；V2.0.1 仍不具备正式发布条件，未创建 Release，真实用户库未改动。详见 docs/reports/2026-12-05-v2.0.1-delivery-readiness-report.md。
 
 ## V2.0.0 — 2026-11-29
 
