@@ -45,7 +45,7 @@ V2.0.1 已完成版本升级、Windows 候选构建、完整回归和远程同�
 - **文档与测试**：README、架构、迁移、安全、开发、路线图和阶段报告；完整 pytest、Node 前端、移动端契约、tsc 与 compileall。
 - **合并与推送（已完成）**：稳定性提交已以 --no-ff 合并到 main 并普通推送；2026-12-04 的四个文档提交也已在远程。未创建 V2.0.1 Release，未重建或替换 V2.0.0 资产。
 
-截至 2026-12-06：main 与 origin/main 均为 d3ad6a7，工作区干净；GitHub Actions 运行 47515762405（head d3ad6a7）成功，但只覆盖 Ubuntu/Python 3.12/pytest，不覆盖 Windows 构建、安装包或 WebView2。候选产物位于 dist/release-candidate/v2.0.1/，SHA256SUMS 与版本 2.0.1 复核通过：安装包 22,648,672 字节、Portable 24,862,360 字节、onefile 24,535,884 字节、onedir EXE 12,174,810 字节；三者均 NotSigned。12-06 重跑备份测试 9 项通过；完整 pytest/Node/tsc/compileall 结果与当日提交见 12-06 报告。此前候选完整回归为 195 passed、1 skipped；安装、V2.0.0→V2.0.1 覆盖升级、卸载/重装数据保留均通过；真实用户库未改动。
+截至 2026-12-06：main 与 origin/main 均为 c7985f9，工作区干净；GitHub Actions 运行 47641608533（head c7985f9）成功，但只覆盖 Ubuntu/Python 3.12/pytest，不覆盖 Windows 构建、安装包或 WebView2。候选产物位于 dist/release-candidate/v2.0.1/，SHA256SUMS 与版本 2.0.1 复核通过：安装包 22,648,672 字节、Portable 24,862,360 字节、onefile 24,535,884 字节、onedir EXE 12,174,810 字节；三者均 NotSigned。12-06 重跑备份测试 9 项通过；完整 pytest/Node/tsc/compileall 结果与当日提交见 12-06 报告。此前候选完整回归为 195 passed、1 skipped；安装、V2.0.0→V2.0.1 覆盖升级、卸载/重装数据保留均通过；真实用户库未改动。
 
 正式发布阻塞：干净 Windows 环境验收未执行；安装包、onefile 均 NotSigned；尚未获得发布授权。另有能力缺口：打包应用没有用户可用的备份/恢复入口，发布说明不得把它写成用户功能，是否作为发布门槛需产品确认。12-06 代码审查还确认：恢复前的安全副本是原始文件复制而非 SQLite 在线备份，恢复不强制应用退出、不处理 `-wal`/`-shm`，替换后的最终校验失败不会自动回滚，备份没有 manifest/签名；这些限制必须在 V2.0.2 用户备份功能中解决，详见 12-06 报告。
 
