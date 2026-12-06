@@ -41,7 +41,7 @@ Hephaestus（赫淮斯托斯）是一个使用 Python、FastAPI、SQLite 和 pyw
 - **可离线使用**：安装桌面版后无需浏览器和网络；首次安装只需要系统具备 WebView2 Runtime。
 - **可验证的构建**：提供 Inno Setup 安装包、便携版 ZIP、单文件 EXE 和 SHA256 校验值。
 - **安全加固**：应用页面使用严格 CSP（禁止内联脚本和 eval）、同源连接和浏览器安全响应头；AI Markdown 只允许 http/https/mailto/页内锚点链接。
-- **可恢复的数据**：内置 SQLite 在线备份、完整性校验和恢复前自动安全副本；恢复失败不会破坏现有数据库。
+- **可恢复的数据（开发者 CLI）**：提供 SQLite 在线备份、完整性校验和恢复前安全副本；发布包尚无用户可见的备份/恢复入口，恢复前必须退出应用，详见备份章节与已知限制。
 
 ## 下载 Windows 桌面版
 
@@ -186,11 +186,13 @@ python -m app.v2.backup backup "$env:LOCALAPPDATA\Hephaestus\hephaestus.db"
 # 校验任意 SQLite 文件
 python -m app.v2.backup verify "$env:LOCALAPPDATA\Hephaestus\backups\hephaestus-20261130-120000.db"
 
-# 恢复：恢复前自动把当前库另存为 pre-restore-<时间>.db；失败不动当前库
+# 恢复：必须先退出应用；恢复前自动把当前库另存为 pre-restore-<时间>.db
 python -m app.v2.backup restore "$env:LOCALAPPDATA\Hephaestus\backups\hephaestus-20261130-120000.db" "$env:LOCALAPPDATA\Hephaestus\hephaestus.db"
 ```
 
-备份使用 SQLite 在线备份 API，先写 `.partial`、`fsync`、`PRAGMA integrity_check`，通过后才原子替换为正式文件名。恢复会先校验备份，再复制当前库做安全副本，然后在目标目录写临时文件、校验、原子替换；中途失败时目标库保持原样。备份目录可用 `HEPHAESTUS_BACKUP_DIR` 覆盖。
+备份使用 SQLite 在线备份 API，先写 `.partial`、`fsync`、`PRAGMA integrity_check`，通过后才原子替换为正式文件名。恢复会先校验备份，再复制当前库做安全副本，然后在目标目录写临时文件、校验、原子替换。原子替换之前失败时目标库保持原样；替换后的最终校验若失败，不会自动回滚，需要人工从 `pre-restore-*.db` 恢复。恢复期间应用必须退出，且当前实现不处理同目录的 `-wal`/`-shm` 残留。备份目录可用 `HEPHAESTUS_BACKUP_DIR` 覆盖。
+
+**当前备份能力边界**：备份只包含 SQLite 数据库，不包含 `secrets/ai-secrets.json`、日志或附件文件（附件目前只有元数据）；没有 manifest 或签名，`verify` 只能证明当前文件能通过 SQLite 完整性检查，不能证明它未被替换。发布包没有内置备份 UI/API，普通用户需要按上面的手动方式或开发者 CLI 操作。
 
 **手动恢复**
 

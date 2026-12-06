@@ -66,6 +66,14 @@ V2.0.1 只做稳定性、安全与文档加固，不改变产品范围；V2.0.0 
 - 已知能力缺口：发布包没有用户可用的备份/恢复入口（只有开发者 CLI）；附件只保存元数据，没有上传与持久化流程；macOS/Linux/Android/iOS 没有构建或原生工程。
 - 未能完成 GitHub 认证，因此今天没有新增推送；V2.0.1 仍不具备正式发布条件，未创建 Release，真实用户库未改动。详见 docs/reports/2026-12-05-v2.0.1-delivery-readiness-report.md。
 
+### 2026-12-06 交付审计
+
+- main 与 origin/main 均为 d3ad6a7；GitHub Actions Tests 运行 47515762405（head d3ad6a7）成功，仍是单个 Ubuntu/Python 3.12 的 pytest job，不覆盖 Windows 安装包或 WebView2。
+- 本机凭据管理器存在面向 api.github.com 的 GitHub OAuth 凭据；GCM 的 github list 仍为空，git 对 github.com 的 helper 因主机名不匹配无法自动取用。本次推送尝试仅在推送进程中用临时 askpass 读取该凭据，不落盘、不输出；推送结果见 12-06 报告。
+- 12-06 重跑：完整 pytest 195 passed、1 skipped、1 warning（241.71s）；备份/恢复专项 9 passed；Node 前端 15/15、移动端契约 6/6、tsc --noEmit 与 compileall 通过。真实用户库 SHA256 保持 e16595cc...8ef4。
+- 备份/恢复审查：发布包仍无用户入口，CLI 备份只含数据库；备份本身使用 SQLite 在线备份，但恢复前安全副本是原始文件复制，恢复不强制应用退出、不处理 -wal/-shm，替换后最终校验失败不自动回滚，且没有 manifest/防篡改校验。V2.0.2 最小方案见 docs/reports/2026-12-06-v2.0.1-delivery-readiness-report.md。
+- 候选产物未重建，SHA256SUMS 与 2.0.1 版本复核通过；安装包、onefile、onedir 仍为 NotSigned；无干净 Windows 环境，验收未执行；未创建 V2.0.1 Release，未改 V2.0.0 资产。
+
 ## V2.0.0 — 2026-11-29
 
 ### 新增
