@@ -64,7 +64,7 @@ Hyper-V 管理工具、VirtualBox、VMware、QEMU 或 Windows Sandbox，因此�
 | 安装目录保护 | 通过 | 拒绝把安装目录设为 %LOCALAPPDATA%\Hephaestus |
 | WebView2 缺失提示 | 代码审查通过 | desktop/runtime.py 检测；desktop/main.py 在导入 webview 前检查并返回 2；安装器有中文提示和官方下载页 |
 | 便携包不含数据库/密钥/日志 | 通过 | ZIP 102 个条目，无 .db/.sqlite/.key/.pem/.log/token |
-| 代码签名 | 未通过 | 安装包、onefile 均 NotSigned；onedir 未补查 |
+| 代码签名 | 未通过 | 安装包、onefile、onedir 均 NotSigned（2026-12-07 复核） |
 | 干净 Windows 实机/虚拟机 | 未执行 | 本机无可用 VM 或 Sandbox |
 
 ## 基础测试用例
@@ -162,9 +162,10 @@ AI 用例通过项：____ / 6
 备份/恢复用例通过项：____ / 7
 失败项及说明：________________________________________________
 
-## 当前结论（2026-12-06）
+## 当前结论（2026-12-07）
 
-- 静态审查：完成。
+- 静态审查：完成（2026-12-05、12-06、12-07 复核）。
+- 候选包：SHA256SUMS 仍匹配；安装包、onefile、onedir 均 NotSigned。
 - 真实干净环境测试：**未执行**。
 - 原因：当前机器没有可用的干净 Windows 虚拟机、Windows Sandbox 或第二台测试机。
 - 因此 V2.0.1 **不能**仅凭本清单标记为“干净环境验收通过”。

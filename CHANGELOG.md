@@ -66,9 +66,18 @@ V2.0.1 只做稳定性、安全与文档加固，不改变产品范围；V2.0.0 
 - 已知能力缺口：发布包没有用户可用的备份/恢复入口（只有开发者 CLI）；附件只保存元数据，没有上传与持久化流程；macOS/Linux/Android/iOS 没有构建或原生工程。
 - 未能完成 GitHub 认证，因此今天没有新增推送；V2.0.1 仍不具备正式发布条件，未创建 Release，真实用户库未改动。详见 docs/reports/2026-12-05-v2.0.1-delivery-readiness-report.md。
 
+### 2026-12-07 交付复核
+
+- main 与 origin/main 均为 c37f883，工作区干净；12-06 的三个文档提交均在远程；两个备份分支和 Git bundle 校验通过。
+- 标准 GCM 仍未识别现有 GitHub 凭据：GCM github list 为空，普通 git push --dry-run 因无法读取用户名失败（exit 128）。今天未使用一次性 askpass workaround，未推送新提交。
+- GitHub Actions 最新运行 47642847524（head c37f883）success；47641608533、47642525447 也成功；仍是单个 Ubuntu/Python 3.12 pytest job，不覆盖 Windows。
+- 候选包复核：安装包 22,648,672 字节、Portable 24,862,360 字节、onefile 24,535,884 字节、onedir EXE 12,174,810 字节；SHA256SUMS 全部匹配，版本 2.0.1；安装包、onefile、onedir 均 NotSigned；Portable 102 项，无数据库、密钥、日志或凭据。
+- 干净 Windows 环境仍不可用，验收为 BLOCKED / NOT TESTED；真实用户库只读，SHA256 未变。
+- 本日只更新文档并新增 12-07 报告，未改产品代码、未重建安装包、未创建 Release。详见 docs/reports/2026-12-07-v2.0.1-delivery-readiness-report.md。
+
 ### 2026-12-06 交付审计
 
-- main 与 origin/main 均为 c7985f9；GitHub Actions Tests 运行 47641608533（head c7985f9）成功，仍是单个 Ubuntu/Python 3.12 的 pytest job，不覆盖 Windows 安装包或 WebView2。
+- 12-06 当日推送后，main 与 origin/main 均为 c7985f9；GitHub Actions Tests 运行 47641608533（head c7985f9）成功，仍是单个 Ubuntu/Python 3.12 的 pytest job，不覆盖 Windows 安装包或 WebView2。当日最终提交 c37f883 的复核见上节。
 - 本机凭据管理器存在面向 api.github.com 的 GitHub OAuth 凭据；GCM 的 github list 仍为空，git 对 github.com 的 helper 因主机名不匹配无法自动取用。本次推送仅在推送进程中用一次性 askpass 读取该凭据，不落盘、不输出；普通推送 d3ad6a7..c7985f9 成功，本地与 origin/main 一致，未强制推送。
 - 12-06 重跑：完整 pytest 195 passed、1 skipped、1 warning（241.71s）；备份/恢复专项 9 passed；Node 前端 15/15、移动端契约 6/6、tsc --noEmit 与 compileall 通过。真实用户库 SHA256 保持 e16595ccf1da0739d40a840ecb71557918d9d416f6a9b470fc9d36bf27aa8ef4。
 - 备份/恢复审查：发布包仍无用户入口，CLI 备份只含数据库；备份本身使用 SQLite 在线备份，但恢复前安全副本是原始文件复制，恢复不强制应用退出、不处理 -wal/-shm，替换后最终校验失败不自动回滚，且没有 manifest/防篡改校验。V2.0.2 最小方案见 docs/reports/2026-12-06-v2.0.1-delivery-readiness-report.md。

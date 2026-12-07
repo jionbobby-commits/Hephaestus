@@ -53,4 +53,4 @@ onedir 入口为 dist/release-candidate/v2.0.1/onedir/Hephaestus/Hephaestus.exe�
 - WebView2 缺失流程通过单元测试和消息检查覆盖，未在真正未安装 WebView2 的机器上执行。
 - macOS、Linux、Android、iOS 没有构建或验收；跨平台 AI Bridge 未实现。
 - 因此 V2.0.1 保持发布候选状态，不创建正式 Release，不替换 V2.0.0 资产。
-- 2026-12-06 复核基线 c7985f9（GitHub Actions Tests 47641608533 成功），报告提交 d5d405f 随后推送并由 Tests 47642525447 验证成功；CI 只覆盖 Ubuntu/Python 3.12/pytest。交付审计见 [2026-12-06 交付准备报告](reports/2026-12-06-v2.0.1-delivery-readiness-report.md)。
+- 2026-12-07 复核：main 与 origin/main 均为 c37f883（GitHub Actions Tests 47642847524 成功）；c7985f9 与 d5d405f 的 47641608533、47642525447 也成功；CI 只覆盖 Ubuntu/Python 3.12/pytest。标准 GCM 未识别现有凭据，普通 push --dry-run 失败；候选 SHA256SUMS 仍匹配、三件套 NotSigned；干净 Windows 验收仍为 BLOCKED / NOT TESTED。交付审计见 [2026-12-07 交付状态复核报告](reports/2026-12-07-v2.0.1-delivery-readiness-report.md)。
