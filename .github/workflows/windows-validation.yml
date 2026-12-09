@@ -1,0 +1,103 @@
+name: Windows Validation (manual)
+
+# 手动触发的 Windows 安装/升级验证。
+# 该工作流不替代 Windows 11 桌面验收，只验证候选安装包在
+# GitHub-hosted Windows Server Runner 上的安装、启动、卸载与数据保留。
+on:
+  workflow_dispatch:
+    inputs:
+      installer_url:
+        description: "V2.0.1 installer URL (must be publicly downloadable)"
+        required: true
+        type: string
+      installer_sha256:
+        description: "Expected SHA256 of the installer"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  windows-installer:
+    name: windows-2025 installer validation
+    runs-on: windows-2025
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Download candidate installer
+        shell: pwsh
+        env:
+          INSTALLER_URL: ${{ inputs.installer_url }}
+          INSTALLER_SHA256: ${{ inputs.installer_sha256 }}
+        run: |
+          $url = $env:INSTALLER_URL
+          $expected = $env:INSTALLER_SHA256.ToLowerInvariant()
+          $installer = Join-Path $env:RUNNER_TEMP "Hephaestus-Setup-2.0.1.exe"
+          Invoke-WebRequest -Uri $url -OutFile $installer -UseBasicParsing
+          $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $installer).Hash.ToLowerInvariant()
+          Write-Host "installer: $installer"
+          Write-Host "expected:  $expected"
+          Write-Host "actual:    $actual"
+          if ($actual -ne $expected) {
+            throw "Installer SHA256 mismatch"
+          }
+          "HEPHAESTUS_TEST_INSTALLER=$installer" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Preinstall candidate for test discovery
+        shell: pwsh
+        run: |
+          $target = Join-Path $env:RUNNER_TEMP "heph-preinstall"
+          $installer = $env:HEPHAESTUS_TEST_INSTALLER
+          $process = Start-Process -FilePath $installer -ArgumentList @(
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-",
+            "/DIR=$target", "/TASKS="
+          ) -Wait -PassThru
+          if ($process.ExitCode -ne 0) {
+            throw "Installer failed with exit code $($process.ExitCode)"
+          }
+          $exe = Join-Path $target "Hephaestus.exe"
+          if (-not (Test-Path -LiteralPath $exe)) {
+            throw "Installed Hephaestus.exe not found: $exe"
+          }
+          "HEPHAESTUS_TEST_ONEDIR=$exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "preinstalled: $exe"
+
+      - name: Run pytest
+        shell: pwsh
+        run: |
+          python -m pytest -q 2>&1 | Tee-Object -FilePath pytest.log
+          exit $LASTEXITCODE
+
+      - name: Upload pytest log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-2025-pytest-log
+          path: pytest.log
+          if-no-files-found: warn
+
+      - name: Uninstall preinstalled candidate
+        if: always()
+        shell: pwsh
+        run: |
+          $target = Join-Path $env:RUNNER_TEMP "heph-preinstall"
+          $uninstaller = Get-ChildItem -LiteralPath $target -Filter "unins*.exe" -ErrorAction SilentlyContinue |
+            Sort-Object Name | Select-Object -Last 1
+          if ($uninstaller) {
+            Start-Process -FilePath $uninstaller.FullName -ArgumentList @(
+              "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
+            ) -Wait
+          }
