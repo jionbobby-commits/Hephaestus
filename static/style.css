@@ -243,3 +243,26 @@ kbd{font:12px var(--font);padding:2px 8px;border-radius:6px;background:var(--sur
   .doc{padding:var(--s3) var(--s4)}
   .title{font-size:24px}
 }
+
+/* ===== Backup and restore (V2.0.2) ===== */
+.backup-toolbar{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--s3);padding:var(--s2) 0}
+.backup-toolbar b{font-size:13.5px;color:var(--text)}
+.backup-hint{font-size:12px;line-height:1.55;color:var(--muted);margin:2px 0 0}
+.backup-list{display:flex;flex-direction:column;gap:8px;max-height:320px;overflow:auto;padding-right:2px}
+.backup-item{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);padding:10px var(--s3);border:1px solid var(--border);border-radius:var(--r-m);background:var(--surface-2)}
+.backup-main{display:flex;flex-direction:column;gap:3px;min-width:0}
+.backup-main b{font-size:12.5px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.backup-main span{font-size:11.5px;color:var(--muted)}
+.backup-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.backup-sha{font-family:var(--mono,monospace);font-size:10.5px!important;color:var(--muted)}
+.backup-badge{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font-size:10.5px;font-weight:600}
+.backup-badge.ok{color:var(--primary);background:var(--tint)}
+.backup-badge.bad{color:var(--danger);background:rgba(229,96,96,.13)}
+.backup-actions{display:flex;gap:6px;flex-shrink:0}
+.backup-actions .btn{height:32px;padding:0 12px;font-size:12px}
+.backup-actions .btn:disabled{opacity:.45;cursor:not-allowed}
+.backup-status{min-height:18px;font-size:12px;line-height:1.5;color:var(--muted);word-break:break-word}
+.backup-status.error{color:var(--danger)}
+.backup-status.ok{color:var(--primary)}
+.backup-empty{padding:22px 12px;text-align:center;font-size:12.5px;color:var(--muted);border:1px dashed var(--border);border-radius:var(--r-m)}
+@media (max-width:520px){.backup-item{align-items:flex-start;flex-direction:column}.backup-actions{width:100%;justify-content:flex-end}.backup-toolbar{flex-direction:column}.backup-toolbar .btn{width:100%}}

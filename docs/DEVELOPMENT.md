@@ -48,7 +48,7 @@ Web 模式：
 `powershell
 .venv\Scripts\python.exe -m pytest -q
 .venv\Scripts\python.exe -m pytest tests/test_v2_ai_chat.py -q
-.venv\Scripts\python.exe -m pytest tests/test_v2_backup.py -q
+.venv\Scripts\python.exe -m pytest tests/test_v2_backup.py tests/test_v2_backup_api.py tests/test_v2_backup_ui.py -q
 .venv\Scripts\python.exe -m pytest tests/test_security_headers.py -q
 .venv\Scripts\python.exe -m pytest tests/test_windows_stability.py -q
 `
@@ -81,18 +81,25 @@ npx tsc --noEmit
 ## 数据库与备份
 
 `powershell
-# 备份（默认写入数据库同级的 backups\）
+# 备份（默认写入数据库同级的 backups\，同时生成 .db.manifest.json）
 python -m app.v2.backup backup "$env:LOCALAPPDATA\Hephaestus\hephaestus.db"
 
-# 校验
+# 校验（manifest、大小、SHA256、SQLite 完整性、schema）
 python -m app.v2.backup verify "$env:LOCALAPPDATA\Hephaestus\backups\hephaestus-YYYYmmdd-HHMMSS.db"
 
-# 恢复（自动创建 pre-restore 安全副本）
+# 恢复（应用应已退出；自动创建已验证的 pre-restore 安全副本）
 python -m app.v2.backup restore "$env:LOCALAPPDATA\Hephaestus\backups\hephaestus-YYYYmmdd-HHMMSS.db" "$env:LOCALAPPDATA\Hephaestus\hephaestus.db"
 `
 
 模块入口是 `app/v2/backup.py`，返回 JSON 和退出码：成功 0，备份/校验错误 2。开发测试请使用 `tmp_path` 或临时目录，不要对真实用户库执行恢复。
 
+V2.0.2 在核心之上增加了三层：
+
+- `app/db_gate.py`：进程内的读写闸门。普通 API 会话持有读锁；恢复持有写锁并等待所有读请求结束。它是进程内保护，不是跨进程文件锁；因此 Web 模式不开放恢复，桌面端依赖单实例互斥。
+- `app/v2/backup_api.py`：`/api/v2/backup/list|create|verify|restore`。恢复要求 `HEPHAESTUS_DESKTOP=1` 且请求体 `confirm` 必须为 `RESTORE`；恢复期间 dispose SQLAlchemy 连接池，完成后重新打开。
+- `static/script.js` 的「备份与恢复」对话框：创建、校验、列表、二次确认、`RESTORE` 输入、成功/回滚/失败状态。真实界面测试在 `tests/frontend/backup_ui_verify.py`，pytest 包装为 `tests/test_v2_backup_ui.py`。
+
+恢复流程：验证 manifest → 在目标同目录写 `.restore-*.tmp` → 完整性/schema 校验 → 创建并校验安全副本 → checkpoint/清理目标 `-wal`/`-shm` → `os.replace` → 重新打开并校验。替换后校验失败会自动从安全副本回滚；回滚也失败时保留故障文件并报错。
 桌面端启动前会做只读预检：数据库必须是普通文件，非空文件的头部必须是 `SQLite format 3\0`；不通过时 headless 模式输出 `startup_failed` JSON，窗口模式显示中文错误。预检不会删除、截断或重建原数据库，恢复应使用备份流程。数据库被占用等运行时错误由 `app/main.py` 的 `OperationalError` 处理器转换为 503 和稳定错误码。
 
 ## Windows 构建

@@ -58,9 +58,10 @@ font-src 'self' data:; connect-src 'self'; worker-src 'none'
 ## 数据与备份
 
 - 数据库默认位于 `%LOCALAPPDATA%\Hephaestus\hephaestus.db`；Web 模式位于 `data/hephaestus.db`。
-- 备份使用 SQLite 在线备份 API，先写 `.partial`、校验完整性，再原子替换。恢复先校验备份，再为当前库创建 `pre-restore-*.db` 安全副本，然后在目标目录写临时文件、校验并原子替换；原子替换前失败不会覆盖目标库。
-- 恢复必须由已退出的应用执行：当前 CLI 不强制独占锁，不处理目标库同目录的 `-wal`/`-shm`，也不在替换后的最终校验失败时自动回滚。安全副本使用原始文件复制，不是 SQLite 在线备份，因此运行中写入可能产生不一致副本。
-- 备份只覆盖 SQLite 数据库，不包含 `secrets/ai-secrets.json`（DPAPI 密文，换机/换用户不可用）、日志和附件文件；没有 manifest/签名，`verify` 只验证 SQLite 完整性，不证明备份来源或防篡改。
+- 备份使用 SQLite 在线备份 API，先写 `.partial`、`fsync`、完整性校验，再写 manifest 并原子替换。manifest 记录格式/应用版本、时间、文件名、大小、SHA256、schema、表结构和笔记数量；`verify` 会交叉核对 manifest 与实际文件。
+- 恢复先验证备份和 manifest，在目标同目录写临时数据库并校验 schema；然后为当前库创建 `pre-restore-*.db` 安全副本，验证通过后才 checkpoint/清理目标 `-wal`/`-shm`、原子替换并重新校验。替换前失败不改动目标；替换后校验失败自动回滚，回滚失败则保留故障文件和安全副本。
+- 应用内恢复只在 Windows 桌面单实例进程中开放（`HEPHAESTUS_DESKTOP=1`），并由进程内读写闸门阻止新请求、等待现有请求结束；Web 模式拒绝恢复。该闸门不能防止另一个独立进程直接写同一文件，因此恢复前仍应退出其他实例。
+- 备份只覆盖 SQLite 数据库，不包含 `secrets/ai-secrets.json`（DPAPI 密文，换机/换用户不可用）、日志和附件文件。manifest 没有密码学签名；能同时改写数据库和 manifest 的攻击者仍可能绕过 manifest 校验，实际 SQLite 完整性和 SHA256 仍会执行。
 - 备份文件和数据库一样是本机明文文件，依赖 Windows 用户目录权限保护；需要更强保护时请使用 BitLocker 或加密容器。
 - 卸载程序默认保留数据库和日志；删除 `%LOCALAPPDATA%\Hephaestus` 前请先备份。
 

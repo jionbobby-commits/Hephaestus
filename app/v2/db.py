@@ -12,6 +12,7 @@ from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.orm import Session
 
 from app.database import DATABASE_URL
+from app.db_gate import database_gate
 from app.v2.models import V2Base
 
 _engine: Engine | None = None
@@ -53,5 +54,6 @@ def create_v2_db(engine: Engine | None = None) -> None:
 
 
 def get_v2_session() -> Iterator[Session]:
-    with Session(get_v2_engine(), expire_on_commit=False) as session:
-        yield session
+    with database_gate.read():
+        with Session(get_v2_engine(), expire_on_commit=False) as session:
+            yield session

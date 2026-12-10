@@ -4,6 +4,8 @@ from pathlib import Path
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
+from app.db_gate import database_gate
+
 DATABASE_URL = os.getenv("HEPHAESTUS_DATABASE_URL", "sqlite:///./data/hephaestus.db")
 
 if DATABASE_URL.startswith("sqlite:///") and DATABASE_URL != "sqlite:///:memory:":
@@ -21,11 +23,14 @@ class Base(DeclarativeBase):
 
 
 def get_db():
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
+    # Hold the read side for the whole request so a restore cannot replace the
+    # file while a request still has an open connection.
+    with database_gate.read():
+        db = SessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
 
 
 def create_db() -> None:

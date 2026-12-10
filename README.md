@@ -4,7 +4,7 @@
 
 Hephaestus（赫淮斯托斯）是一个使用 Python、FastAPI、SQLite 和 pywebview 构建的本地笔记项目。它提供浏览器中的 Web 版，也提供无需浏览器、双击即用的 Windows 桌面版；V2.0.0 在 Windows 桌面端加入 AI 工作区、助手人格和本地 AI 会话。笔记、标签和界面状态默认写入本机 SQLite 数据库，不上传云端。
 
-> **当前稳定版仍是 V2.0.0；V2.0.1 处于发布候选阶段。** 版本号已升级到 2.0.1，并在 `dist/release-candidate/v2.0.1/` 完成 Windows 候选重建与完整回归（pytest 195 passed / 1 skipped、V2.0.0→V2.0.1 升级保留、打包后 AI 28/28、真实 WebView2 UI 22/22）。候选源码基线 45e4acb 与后续四个文档提交均已同步到 GitHub main，当前远程 main 为 31d57f9，远程 CI 运行 47344011036 成功；2026-12-04 基于该基线重建候选并完成最终回归。V2.0.1 尚未创建 GitHub Release，公开下载仍指向 V2.0.0；V2.0.0 Release 资产未改动。干净 Windows 虚拟机验收和代码签名仍未完成。详见[候选报告](docs/reports/2026-12-02-v2.0.1-release-candidate-report.md)、[发布准备报告](docs/reports/2026-12-03-v2.0.1-release-readiness-report.md)、[最终验证报告](docs/reports/2026-12-04-v2.0.1-final-validation-report.md)与[交付准备报告](docs/reports/2026-12-05-v2.0.1-delivery-readiness-report.md)。
+> **当前稳定版仍是 V2.0.0；V2.0.1 处于发布候选阶段。** main 分支另有尚未发布的 V2.0.2 备份/恢复加固，源码、API、桌面入口与测试已完成，未重建安装包、未创建 Release。V2.0.1 版本号为 2.0.1，已在 `dist/release-candidate/v2.0.1/` 完成 Windows 候选重建与完整回归（pytest 195 passed / 1 skipped、V2.0.0→V2.0.1 升级保留、打包后 AI 28/28、真实 WebView2 UI 22/22）。当前远程 main 为 7cbdf40，对应 GitHub Actions 运行 48309945088 成功；V2.0.2 完整回归为 212 passed / 1 skipped。V2.0.1 尚未创建 GitHub Release，公开下载仍指向 V2.0.0；V2.0.0 Release 资产未改动。干净 Windows 虚拟机验收和代码签名仍未完成。详见[候选报告](docs/reports/2026-12-02-v2.0.1-release-candidate-report.md)、[最终验证报告](docs/reports/2026-12-04-v2.0.1-final-validation-report.md)与[V2.0.2 加固报告](docs/reports/2026-12-10-v2.0.2-backup-restore-hardening.md)。
 
 [![Tests](https://github.com/jionbobby-commits/Hephaestus/actions/workflows/tests.yml/badge.svg)](https://github.com/jionbobby-commits/Hephaestus/actions/workflows/tests.yml)
 [![Version](https://img.shields.io/badge/version-2.0.0-1f7a4a)](https://github.com/jionbobby-commits/Hephaestus/releases)
@@ -41,7 +41,7 @@ Hephaestus（赫淮斯托斯）是一个使用 Python、FastAPI、SQLite 和 pyw
 - **可离线使用**：安装桌面版后无需浏览器和网络；首次安装只需要系统具备 WebView2 Runtime。
 - **可验证的构建**：提供 Inno Setup 安装包、便携版 ZIP、单文件 EXE 和 SHA256 校验值。
 - **安全加固**：应用页面使用严格 CSP（禁止内联脚本和 eval）、同源连接和浏览器安全响应头；AI Markdown 只允许 http/https/mailto/页内锚点链接。
-- **可恢复的数据（开发者 CLI）**：提供 SQLite 在线备份、完整性校验和恢复前安全副本；发布包尚无用户可见的备份/恢复入口，恢复前必须退出应用，详见备份章节与已知限制。
+- **可恢复的数据**：桌面版内置「备份与恢复」入口，使用 SQLite 在线备份 API 生成带 manifest 的快照；恢复前自动创建并校验安全副本，替换后校验失败会自动回滚。Web 模式只允许创建和校验，恢复必须使用桌面版或开发者 CLI。
 
 ## 下载 Windows 桌面版
 
@@ -171,35 +171,43 @@ PyInstaller 打包为 onedir / onefile；Inno Setup 生成安装包
 
 ## 备份、迁移与恢复
 
-**手动备份**
+**应用内备份与恢复（Windows 桌面版）**
 
-1. 退出 Hephaestus（关闭窗口，等待程序退出）。
-2. 复制 %LOCALAPPDATA%\Hephaestus\hephaestus.db 到安全位置，文件名可加上日期。
-3. 如需连同配置和日志一起备份，复制整个 %LOCALAPPDATA%\Hephaestus 目录。
+1. 打开右上角「…」菜单，选择「备份与恢复」。
+2. 点击「创建备份」，应用会在数据库同级的 `backups` 目录生成带时间戳的 `.db` 文件和配套 `.db.manifest.json`。
+3. 点击「校验」可重新检查备份的 manifest、文件大小、SHA256、SQLite 完整性和 schema 结构。
+4. 恢复时先点击「恢复」，确认覆盖提示，再输入 `RESTORE`。应用会阻止新的数据库写入、等待现有请求结束，创建并校验 `pre-restore-*.db` 安全副本，然后才替换数据库。
+5. 替换后会重新打开数据库并执行完整性检查；失败时自动用已验证的安全副本回滚，并在界面显示回滚结果。成功后会重新加载页面。
 
-**命令行备份与恢复（推荐）**
+应用内恢复只在 Windows 桌面版的单实例进程中开放；Web 模式会拒绝恢复，因为无法保证没有其他进程同时写入数据库。关闭窗口或退出应用后再执行恢复。
+
+**备份目录与安全副本**
+
+- 默认位置：`%LOCALAPPDATA%\Hephaestus\backups\`，可用环境变量 `HEPHAESTUS_BACKUP_DIR` 覆盖。
+- 备份文件：`hephaestus-YYYYmmdd-HHMMSS-ffffff.db`，配套 manifest 为同名 `.db.manifest.json`。
+- 恢复前安全副本：`pre-restore-YYYYmmdd-HHMMSS-ffffff.db`。安全副本不会被自动删除；恢复失败时也会保留，供人工排查或再次恢复。
+- 应用不会自动清理旧备份，也不会执行定时备份；请按磁盘空间自行归档或删除。
+
+**命令行备份与恢复（开发者/离线场景）**
 
 ```powershell
-# 备份：默认写入数据库同级的 backups\，先校验源库，再生成带时间戳的副本
+# 备份：默认写入数据库同级的 backups\，先校验源库，再生成带 manifest 的副本
 python -m app.v2.backup backup "$env:LOCALAPPDATA\Hephaestus\hephaestus.db"
 
-# 校验任意 SQLite 文件
+# 校验备份（会核对 manifest、大小、SHA256、SQLite 完整性和 schema）
 python -m app.v2.backup verify "$env:LOCALAPPDATA\Hephaestus\backups\hephaestus-20261130-120000.db"
 
-# 恢复：必须先退出应用；恢复前自动把当前库另存为 pre-restore-<时间>.db
+# 恢复：必须先退出应用；恢复前自动把当前库另存为已验证的 pre-restore-<时间>.db
 python -m app.v2.backup restore "$env:LOCALAPPDATA\Hephaestus\backups\hephaestus-20261130-120000.db" "$env:LOCALAPPDATA\Hephaestus\hephaestus.db"
 ```
 
-备份使用 SQLite 在线备份 API，先写 `.partial`、`fsync`、`PRAGMA integrity_check`，通过后才原子替换为正式文件名。恢复会先校验备份，再复制当前库做安全副本，然后在目标目录写临时文件、校验、原子替换。原子替换之前失败时目标库保持原样；替换后的最终校验若失败，不会自动回滚，需要人工从 `pre-restore-*.db` 恢复。恢复期间应用必须退出，且当前实现不处理同目录的 `-wal`/`-shm` 残留。备份目录可用 `HEPHAESTUS_BACKUP_DIR` 覆盖。
+备份通过 SQLite 在线备份 API 创建，不直接复制正在使用的数据库文件；先写 `.partial`、`fsync`、`PRAGMA integrity_check`，再写 manifest 并原子重命名。恢复会先验证备份和 manifest，在目标目录写临时数据库并校验，创建当前库的安全副本，检查 `-wal`/`-shm` 后原子替换。替换前的任何失败都不会改动目标库；替换后的最终校验失败会自动回滚，若回滚也失败则保留故障文件和安全副本并报告失败。
 
-**当前备份能力边界**：备份只包含 SQLite 数据库，不包含 `secrets/ai-secrets.json`、日志或附件文件（附件目前只有元数据）；没有 manifest 或签名，`verify` 只能证明当前文件能通过 SQLite 完整性检查，不能证明它未被替换。发布包没有内置备份 UI/API，普通用户需要按上面的手动方式或开发者 CLI 操作。
+**当前备份能力边界**：备份只包含 SQLite 数据库，不包含 `secrets/ai-secrets.json`、日志或附件文件（附件目前只有元数据）。manifest 记录格式版本、应用版本、创建时间、文件名、大小、SHA256、schema 和笔记数量，用于一致性校验，但不提供密码学签名；能同时篡改数据库并重写匹配 manifest 的攻击者仍可绕过 manifest 校验，实际 SQLite 完整性和 SHA256 仍会被检查。备份格式版本 1、schema 版本 1；高于当前支持版本的备份会被拒绝。已发布的 V2.0.0 与现有 V2.0.1 候选安装包构建于应用内备份入口之前，需要重新构建安装包后才包含该界面。
 
-**手动恢复**
+**已发布版本的备份方式**
 
-1. 退出 Hephaestus。
-2. 先把当前数据库另存一份，避免恢复失败时丢失现有数据。
-3. 用备份文件覆盖 %LOCALAPPDATA%\Hephaestus\hephaestus.db。
-4. 重新启动，确认笔记数量和内容。
+当前公开下载的 V2.0.0/V2.0.1 候选包仍可使用手动或 CLI 方式：先完全退出 Hephaestus，复制 `%LOCALAPPDATA%\Hephaestus\hephaestus.db` 到安全位置；恢复时退出应用，用备份文件覆盖该路径，再启动确认。不要在应用运行时直接覆盖数据库文件。
 
 **V2 数据迁移**：V2.0.0 不会自动迁移已有旧数据库。全新安装且数据库完全为空时，桌面端会建立 V2 表结构；已有 notes 或 frontend_state 数据会继续以旧版模式运行。真实迁移必须使用显式、带备份和校验的 B1 流程，先演练再执行。
 
@@ -338,7 +346,7 @@ tools/
 这是 V2.0.0 延续的桌面布局设计：顶栏和侧栏固定，笔记列表与编辑区分别内部滚动。鼠标在列表上滚动列表，在正文上滚动正文。
 
 **Q：启动时提示数据库无法识别或数据库被占用？**
-不要删除原数据库。先退出所有 Hephaestus 实例，再检查 %LOCALAPPDATA%\Hephaestus\backups 中是否有可用备份；恢复命令见“数据库备份与恢复”。数据库被其他进程占用时，接口会返回 503 和 database_locked，稍后重试即可。
+不要删除原数据库。先退出所有 Hephaestus 实例，再检查 %LOCALAPPDATA%\Hephaestus\backups 中是否有可用备份；使用「备份与恢复」中的校验/恢复，或参考“数据库备份与恢复”的 CLI。数据库被其他进程占用时，接口会返回 503 和 database_locked，稍后重试即可。
 
 **Q：端口被占用怎么办？**
 桌面版会自动选择空闲端口；如果启动失败，日志会记录原因。Web 版可用 --port 指定其他端口。
@@ -348,6 +356,7 @@ tools/
 
 ## 版本更新记录
 
+- **V2.0.2（未发布，源码已合入 main）**：备份/恢复安全加固；manifest 校验、SQLite 在线安全副本、进程内读写闸门、恢复后自动校验与失败回滚、WAL/SHM 处理、桌面端「备份与恢复」入口。专项 26 项、相关回归 43 项通过；完整 pytest 结果见 [实施报告](docs/reports/2026-12-10-v2.0.2-backup-restore-hardening.md)。未创建 Release，未重建 V2.0.1 安装包，V2.0.0 资产不变。
 - **V2.0.1（发布候选，未正式发布）**：版本号升级至 2.0.1；会话锁引用计数与回收、应用 CSP/安全响应头、AI 流式断线与生成中删除会话修复、SQLite 备份/校验/恢复模块、数据库 503 错误边界、桌面启动预检、Windows 稳定性与性能基线测试。2026-12-04 基于 main 45e4acb 重建 onedir、onefile、安装包和 portable；完整回归 pytest 195 passed / 1 skipped、打包 AI 28/28、真实 WebView2 UI 22/22、安装包 3 项通过；对应 GitHub Actions 47101496456 成功；后续文档提交已同步，当前远程 main 31d57f9，对应运行 47344011036 成功；真实用户库未改动。尚未创建 GitHub Release，V2.0.0 Release 资产保持不变；干净 Windows 虚拟机验收和代码签名仍待完成。详见[最终验证报告](docs/reports/2026-12-04-v2.0.1-final-validation-report.md)。
 - **V2.0.0**：将 C1、C1.1、C2、C3 合并到 main；新增 Windows AI 工作区、助手人格、桌面 capability token 桥接和 V2 数据层；全新空桌面库自动建立 V2 结构，旧库不自动迁移。
 - **V1.3.0**：固定桌面布局与内部滚动；新增 Web 页面 Windows 下载入口和 /api/release；完善 README、第三方声明、变更记录与发布材料。

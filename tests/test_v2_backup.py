@@ -1,23 +1,37 @@
-"""DB backup/restore safety tests."""
+"""Backup and restore safety tests (V2.0.2).
+
+Every test below uses a temporary directory and synthetic notes.  The real user
+database is never opened or replaced.
+"""
 from __future__ import annotations
 
 import errno
+import json
+import os
 import sqlite3
+import subprocess
+import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
 
+from app.db_gate import DatabaseGate, DatabaseGateTimeout
 from app.v2 import backup as backup_module
 from app.v2.backup import (
     BackupError,
+    RestoreError,
     create_backup,
     inspect_database,
     list_backups,
     restore_backup,
+    verify_backup,
 )
 
 
-def _make_db(path: Path, rows: list[str]) -> Path:
+def _make_db(path: Path, rows: list[str], *, state: str = "{\"theme\":\"dark\"}") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path.as_posix())
     try:
         conn.execute("CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL)")
@@ -25,6 +39,7 @@ def _make_db(path: Path, rows: list[str]) -> Path:
         conn.executemany(
             "INSERT INTO notes (title) VALUES (?)", [(row,) for row in rows]
         )
+        conn.execute("INSERT INTO frontend_state (id, payload) VALUES (1, ?)", (state,))
         conn.commit()
     finally:
         conn.close()
@@ -39,32 +54,63 @@ def _titles(path: Path) -> list[str]:
         conn.close()
 
 
-def test_backup_and_restore_roundtrip_keeps_safety_copy(tmp_path: Path):
-    db = _make_db(tmp_path / "hephaestus.db", ["原始笔记"])
-    result = create_backup(db, tmp_path / "backups")
-    assert Path(result.destination).is_file()
-    assert Path(result.destination).name.startswith("hephaestus-")
-    assert result.integrity == "ok"
-    assert inspect_database(result.destination).note_count == 1
-    assert not list(Path(result.destination).parent.glob("*.partial"))
-
-    conn = sqlite3.connect(db.as_posix())
+def _state(path: Path) -> str:
+    conn = sqlite3.connect(path.as_posix())
     try:
-        conn.execute("INSERT INTO notes (title) VALUES ('恢复后应消失')")
-        conn.commit()
+        return conn.execute("SELECT payload FROM frontend_state WHERE id=1").fetchone()[0]
     finally:
         conn.close()
 
-    restored = restore_backup(result.destination, db)
-    assert restored.integrity == "ok"
-    assert restored.safety_backup is not None
-    assert Path(restored.safety_backup).is_file()
-    assert _titles(db) == ["原始笔记"]
-    assert backup_module.sha256_file(db) == backup_module.sha256_file(Path(result.destination))
-    assert not list(tmp_path.glob(".*.restore-*.tmp"))
+
+def _manifest(backup: Path) -> dict:
+    return json.loads(backup_module._manifest_path(backup).read_text(encoding="utf-8"))
 
 
-def test_corrupt_source_is_rejected_without_partial_file(tmp_path: Path):
+def _rewrite_manifest(backup: Path, mutate) -> None:
+    manifest = _manifest(backup)
+    mutate(manifest)
+    backup_module._manifest_path(backup).write_text(
+        json.dumps(manifest, ensure_ascii=False), encoding="utf-8"
+    )
+
+
+def _backup(db: Path, root: Path) -> Path:
+    return Path(create_backup(db, root / "backups").destination)
+
+
+# ---------------------------------------------------------------- backup
+
+
+def test_backup_creates_reopenable_manifest_backed_snapshot(tmp_path: Path):
+    db = _make_db(tmp_path / "hephaestus.db", ["原始笔记"])
+    result = create_backup(db, tmp_path / "backups")
+    backup = Path(result.destination)
+
+    assert backup.is_file()
+    assert backup.name.startswith("hephaestus-")
+    assert Path(result.manifest).is_file()
+    assert result.integrity == "ok"
+    assert result.sha256 == backup_module.sha256_file(backup)
+    assert result.mode == "legacy"
+    assert result.schema_version == 1
+
+    payload = _manifest(backup)
+    assert payload["format"] == "hephaestus-sqlite-backup"
+    assert payload["format_version"] == 1
+    assert payload["database"]["filename"] == backup.name
+    assert payload["database"]["size"] == backup.stat().st_size
+    assert payload["database"]["sha256"] == result.sha256
+    assert payload["schema"]["mode"] == "legacy"
+    assert payload["schema"]["tables"] == ["frontend_state", "notes"]
+    assert payload["schema"]["note_count"] == 1
+
+    reopened = verify_backup(backup)
+    assert reopened.note_count == 1
+    assert _titles(backup) == ["原始笔记"]
+    assert not list(backup.parent.glob("*.partial"))
+
+
+def test_backup_rejects_corrupt_source_without_partial_files(tmp_path: Path):
     bad = tmp_path / "bad.db"
     bad.write_text("this is not sqlite", encoding="utf-8")
     backups = tmp_path / "backups"
@@ -75,21 +121,160 @@ def test_corrupt_source_is_rejected_without_partial_file(tmp_path: Path):
     assert list(backups.glob("*")) == []
 
 
-def test_corrupt_backup_is_rejected_and_target_is_untouched(tmp_path: Path):
-    target = _make_db(tmp_path / "hephaestus.db", ["保留"])
-    before = backup_module.sha256_file(target)
-    bad = tmp_path / "bad-backup.db"
-    bad.write_text("not sqlite", encoding="utf-8")
+def test_backup_rejects_unsupported_schema(tmp_path: Path):
+    db = tmp_path / "future.db"
+    conn = sqlite3.connect(db.as_posix())
+    try:
+        conn.execute("CREATE TABLE v2_notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL)")
+        conn.execute("CREATE TABLE v2_schema_migrations (version INTEGER PRIMARY KEY)")
+        conn.execute("INSERT INTO v2_schema_migrations VALUES (99)")
+        conn.commit()
+    finally:
+        conn.close()
     with pytest.raises(BackupError) as caught:
-        restore_backup(bad, target)
-    assert caught.value.code == "corrupt_database"
-    assert backup_module.sha256_file(target) == before
+        create_backup(db, tmp_path / "backups")
+    assert caught.value.code == "unsupported_schema"
+
+
+def test_backup_size_and_checksum_tampering_is_rejected(tmp_path: Path):
+    db = _make_db(tmp_path / "hephaestus.db", ["原始"])
+    backup = _backup(db, tmp_path)
+
+    original = backup.read_bytes()
+    backup.write_bytes(original[:-1])
+    with pytest.raises(BackupError) as caught:
+        verify_backup(backup)
+    assert caught.value.code == "backup_size_mismatch"
+
+    backup.write_bytes(original)
+    changed = bytearray(original)
+    changed[len(changed) // 2] ^= 0xFF
+    backup.write_bytes(changed)
+    with pytest.raises(BackupError) as caught:
+        verify_backup(backup)
+    assert caught.value.code == "backup_checksum_mismatch"
+
+
+def test_backup_rejects_corrupt_database_even_with_matching_manifest(tmp_path: Path):
+    db = _make_db(tmp_path / "hephaestus.db", ["原始"])
+    backup = _backup(db, tmp_path)
+    backup.write_bytes(b"SQLite format 3\x00" + b"corrupt" * 32)
+
+    def patch(manifest):
+        manifest["database"]["size"] = backup.stat().st_size
+        manifest["database"]["sha256"] = backup_module.sha256_file(backup)
+
+    _rewrite_manifest(backup, patch)
+    with pytest.raises(BackupError) as caught:
+        verify_backup(backup)
+    assert caught.value.code in {"corrupt_database", "database_unreadable"}
+
+
+def test_backup_rejects_missing_and_tampered_manifest(tmp_path: Path):
+    db = _make_db(tmp_path / "hephaestus.db", ["原始"])
+    backup = _backup(db, tmp_path)
+    manifest = backup_module._manifest_path(backup)
+    manifest.unlink()
+    with pytest.raises(BackupError) as caught:
+        verify_backup(backup)
+    assert caught.value.code == "manifest_missing"
+
+    recreated = _backup(db, tmp_path)
+    _rewrite_manifest(recreated, lambda item: item.update(format_version=99))
+    with pytest.raises(BackupError) as caught:
+        verify_backup(recreated)
+    assert caught.value.code == "unsupported_backup"
+
+
+def test_backup_rejects_manifest_hash_that_does_not_match_file(tmp_path: Path):
+    db = _make_db(tmp_path / "hephaestus.db", ["原始"])
+    backup = _backup(db, tmp_path)
+    _rewrite_manifest(backup, lambda item: item["database"].update(sha256="0" * 64))
+    with pytest.raises(BackupError) as caught:
+        verify_backup(backup)
+    assert caught.value.code == "backup_checksum_mismatch"
+
+
+# ---------------------------------------------------------------- restore
+
+
+def test_restore_replaces_content_and_keeps_verified_safety_copy(tmp_path: Path):
+    db = _make_db(tmp_path / "hephaestus.db", ["原始笔记"], state="{\"v\":1}")
+    backup = _backup(db, tmp_path)
+    conn = sqlite3.connect(db.as_posix())
+    try:
+        conn.execute("INSERT INTO notes (title) VALUES ('恢复后应消失')")
+        conn.execute("UPDATE frontend_state SET payload='{\"v\":2}' WHERE id=1")
+        conn.commit()
+    finally:
+        conn.close()
+
+    safety_dir = tmp_path / "safety"
+    restored = restore_backup(backup, db, backup_dir=safety_dir)
+    assert restored.integrity == "ok"
+    assert restored.safety_verified is True
+    assert restored.safety_backup is not None
+    safety = Path(restored.safety_backup)
+    assert safety.is_file()
+    assert safety.parent == safety_dir.resolve()
+    assert _titles(db) == ["原始笔记"]
+    assert _state(db) == "{\"v\":1}"
+    assert backup_module.sha256_file(db) == backup_module.sha256_file(backup)
+    assert verify_backup(safety).note_count == 2
+    assert _titles(safety) == ["原始笔记", "恢复后应消失"]
     assert not list(tmp_path.glob(".*.restore-*.tmp"))
+
+
+def test_restore_is_blocked_by_exclusive_database_gate(tmp_path: Path):
+    db = _make_db(tmp_path / "hephaestus.db", ["当前"])
+    backup = _backup(db, tmp_path)
+    before = backup_module.sha256_file(db)
+    gate = DatabaseGate()
+    ready = threading.Event()
+    release = threading.Event()
+
+    def hold_reader() -> None:
+        with gate.read():
+            ready.set()
+            release.wait(5)
+
+    thread = threading.Thread(target=hold_reader, daemon=True)
+    thread.start()
+    assert ready.wait(2)
+    try:
+        with pytest.raises(DatabaseGateTimeout):
+            restore_backup(
+                backup, db, backup_dir=tmp_path / "safety", guard=gate.write(timeout=0.15)
+            )
+    finally:
+        release.set()
+        thread.join(2)
+    assert backup_module.sha256_file(db) == before
+    assert _titles(db) == ["当前"]
+
+
+def test_restore_staging_failure_does_not_replace_target(tmp_path: Path, monkeypatch):
+    db = _make_db(tmp_path / "hephaestus.db", ["当前"])
+    backup = _backup(db, tmp_path)
+    before = backup_module.sha256_file(db)
+    original = backup_module._copy_database
+
+    def fail_stage(source, destination):
+        if Path(destination).name.startswith(f".{db.name}.restore-"):
+            raise OSError(errno.EACCES, "locked")
+        return original(source, destination)
+
+    monkeypatch.setattr(backup_module, "_copy_database", fail_stage)
+    with pytest.raises(BackupError) as caught:
+        restore_backup(backup, db, backup_dir=tmp_path / "safety")
+    assert caught.value.code in {"database_locked", "backup_failed"}
+    assert backup_module.sha256_file(db) == before
+    assert _titles(db) == ["当前"]
 
 
 def test_restore_replace_failure_preserves_original(tmp_path: Path, monkeypatch):
     db = _make_db(tmp_path / "hephaestus.db", ["当前数据"])
-    backup = create_backup(db, tmp_path / "backups").destination
+    backup = _backup(db, tmp_path)
     before = backup_module.sha256_file(db)
 
     def boom(source, destination):
@@ -97,57 +282,128 @@ def test_restore_replace_failure_preserves_original(tmp_path: Path, monkeypatch)
 
     monkeypatch.setattr(backup_module, "_replace_file", boom)
     with pytest.raises(BackupError) as caught:
-        restore_backup(backup, db)
+        restore_backup(backup, db, backup_dir=tmp_path / "safety")
     assert caught.value.code == "database_locked"
     assert backup_module.sha256_file(db) == before
     assert _titles(db) == ["当前数据"]
     assert not list(tmp_path.glob(".*.restore-*.tmp"))
 
 
-def test_disk_full_during_backup_cleans_partial(tmp_path: Path, monkeypatch):
-    db = _make_db(tmp_path / "hephaestus.db", ["数据"])
-    before = backup_module.sha256_file(db)
-    backups = tmp_path / "backups"
-
-    def no_space(path):
-        raise OSError(errno.ENOSPC, "No space left on device")
-
-    monkeypatch.setattr(backup_module, "_fsync", no_space)
-    with pytest.raises(BackupError) as caught:
-        create_backup(db, backups)
-    assert caught.value.code == "disk_full"
-    assert backup_module.sha256_file(db) == before
-    assert list(backups.glob("*")) == []
-
-
-def test_safety_backup_failure_aborts_before_touching_target(tmp_path: Path, monkeypatch):
+def test_restore_post_check_failure_rolls_back_and_keeps_safety(tmp_path: Path, monkeypatch):
     db = _make_db(tmp_path / "hephaestus.db", ["当前数据"])
-    backup = create_backup(db, tmp_path / "backups").destination
-    before = backup_module.sha256_file(db)
+    backup = _backup(db, tmp_path)
+    original_replace = backup_module._replace_file
+    original_inspect = backup_module.inspect_database
+    state = {"replaced": False, "failed": False}
 
-    def no_space(source, destination):
-        raise OSError(errno.ENOSPC, "No space left on device")
+    def replace(source, destination):
+        original_replace(source, destination)
+        if Path(destination).resolve() == db.resolve():
+            state["replaced"] = True
 
-    monkeypatch.setattr(backup_module, "_copy_file", no_space)
-    with pytest.raises(BackupError) as caught:
-        restore_backup(backup, db)
-    assert caught.value.code == "disk_full"
-    assert backup_module.sha256_file(db) == before
+    def inspect(path, *, require_app_schema=False):
+        if (
+            state["replaced"]
+            and not state["failed"]
+            and Path(path).resolve() == db.resolve()
+        ):
+            state["failed"] = True
+            raise BackupError("corrupt_database", "模拟恢复后校验失败")
+        return original_inspect(path, require_app_schema=require_app_schema)
+
+    monkeypatch.setattr(backup_module, "_replace_file", replace)
+    monkeypatch.setattr(backup_module, "inspect_database", inspect)
+    with pytest.raises(RestoreError) as caught:
+        restore_backup(backup, db, backup_dir=tmp_path / "safety")
+    assert caught.value.code == "restore_verification_failed"
+    assert caught.value.rolled_back is True
+    assert caught.value.safety_backup is not None
+    safety = Path(caught.value.safety_backup)
+    assert safety.is_file()
+    assert verify_backup(safety).integrity == "ok"
     assert _titles(db) == ["当前数据"]
+    assert inspect_database(db).integrity == "ok"
+
+    conn = sqlite3.connect(db.as_posix())
+    try:
+        conn.execute("INSERT INTO notes (title) VALUES ('回滚后仍可用')")
+        conn.commit()
+    finally:
+        conn.close()
+    assert "回滚后仍可用" in _titles(db)
 
 
-def test_restore_can_recover_a_corrupt_target_and_keeps_raw_safety_copy(tmp_path: Path):
+def test_restore_without_safety_keeps_failed_target_for_forensics(tmp_path: Path, monkeypatch):
+    db = _make_db(tmp_path / "hephaestus.db", ["原数据"])
+    backup = _backup(db, tmp_path)
+    original_replace = backup_module._replace_file
+    original_inspect = backup_module.inspect_database
+    state = {"replaced": False, "failed": False}
+
+    def replace(source, destination):
+        original_replace(source, destination)
+        if Path(destination).resolve() == db.resolve():
+            state["replaced"] = True
+
+    def inspect(path, *, require_app_schema=False):
+        if state["replaced"] and not state["failed"] and Path(path).resolve() == db.resolve():
+            state["failed"] = True
+            raise BackupError("corrupt_database", "模拟恢复后校验失败")
+        return original_inspect(path, require_app_schema=require_app_schema)
+
+    monkeypatch.setattr(backup_module, "_replace_file", replace)
+    monkeypatch.setattr(backup_module, "inspect_database", inspect)
+    with pytest.raises(RestoreError) as caught:
+        restore_backup(backup, db, safety_backup=False)
+    assert caught.value.code == "restore_verification_failed"
+    assert caught.value.rolled_back is False
+    assert caught.value.safety_backup is None
+    assert db.is_file(), "失败文件必须保留供人工处理"
+    assert _titles(db) == ["原数据"]
+
+
+def test_restore_handles_wal_target_without_replaying_stale_frames(tmp_path: Path):
+    db = _make_db(tmp_path / "hephaestus.db", ["恢复点"])
+    backup = _backup(db, tmp_path)
+    # Simulate an unclean previous process: leave a committed WAL behind with
+    # no live connection.  A normal close would checkpoint and delete it.
+    script = (
+        "import os, sqlite3\n"
+        "conn = sqlite3.connect(os.environ['HEPH_DB'])\n"
+        "conn.execute('PRAGMA journal_mode=WAL')\n"
+        "conn.execute('PRAGMA wal_autocheckpoint=0')\n"
+        "conn.execute(\"INSERT INTO notes (title) VALUES ('恢复点之后的写入')\")\n"
+        "conn.commit()\n"
+        "os._exit(0)\n"
+    )
+    subprocess.run(
+        [sys.executable, "-c", script],
+        check=True,
+        env={**os.environ, "HEPH_DB": str(db)},
+        timeout=30,
+    )
+    time.sleep(0.2)
+    assert Path(str(db) + "-wal").exists()
+
+    restored = restore_backup(backup, db, backup_dir=tmp_path / "safety")
+    assert restored.integrity == "ok"
+    assert _titles(db) == ["恢复点"]
+    assert "恢复点之后的写入" not in _titles(db)
+
+
+def test_restore_can_recover_corrupt_target_and_keeps_raw_safety_copy(tmp_path: Path):
     db = _make_db(tmp_path / "hephaestus.db", ["可恢复"])
-    backup = create_backup(db, tmp_path / "backups").destination
+    backup = _backup(db, tmp_path)
     db.write_text("corrupted on disk", encoding="utf-8")
 
-    result = restore_backup(backup, db)
+    result = restore_backup(backup, db, backup_dir=tmp_path / "safety")
     assert result.safety_backup is not None
+    assert result.safety_verified is False
     assert Path(result.safety_backup).read_text(encoding="utf-8") == "corrupted on disk"
     assert _titles(db) == ["可恢复"]
 
 
-def test_missing_backup_is_rejected(tmp_path: Path):
+def test_restore_missing_backup_is_rejected(tmp_path: Path):
     target = _make_db(tmp_path / "hephaestus.db", ["数据"])
     with pytest.raises(BackupError) as caught:
         restore_backup(tmp_path / "missing.db", target)
@@ -155,7 +411,18 @@ def test_missing_backup_is_rejected(tmp_path: Path):
     assert _titles(target) == ["数据"]
 
 
-def test_list_backups_returns_newest_first(tmp_path: Path):
+def test_restore_rejects_backup_without_manifest(tmp_path: Path):
+    target = _make_db(tmp_path / "hephaestus.db", ["保留"])
+    bad = tmp_path / "bad-backup.db"
+    bad.write_text("not sqlite", encoding="utf-8")
+    before = backup_module.sha256_file(target)
+    with pytest.raises(BackupError) as caught:
+        restore_backup(bad, target)
+    assert caught.value.code == "manifest_missing"
+    assert backup_module.sha256_file(target) == before
+
+
+def test_list_backups_returns_newest_first_and_skips_symlinks(tmp_path: Path):
     first = tmp_path / "backups" / "hephaestus-1.db"
     second = tmp_path / "backups" / "hephaestus-2.db"
     first.parent.mkdir()

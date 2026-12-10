@@ -1100,6 +1100,7 @@ $('#moreBtn').onclick = e => UI.menu(e.currentTarget, [
   { label: '新建笔记', icon: 'plus', onClick: () => createNote() },
   { label: '导入 Markdown 文件', icon: 'upload', onClick: () => $('#mdInput').click() },
   { label: '标签管理', icon: 'tag', onClick: openTagManager },
+  { label: '备份与恢复', icon: 'download', onClick: openBackupManager },
   '-',
   { label: '清空回收站', icon: 'trash', onClick: async () => {
     const c = D.notes.filter(n => n.trashed).length; if (!c) return UI.toast('回收站是空的');
@@ -1107,6 +1108,192 @@ $('#moreBtn').onclick = e => UI.menu(e.currentTarget, [
   } },
 ]);
 $('#mdInput').addEventListener('change', e => { importFiles([...e.target.files]); e.target.value = ''; });
+
+/* ===================== Backup & restore ===================== */
+const BACKUP_ERROR_LABELS = {
+  manifest_missing: '缺少 manifest',
+  manifest_invalid: 'manifest 损坏',
+  backup_size_mismatch: '文件大小不符',
+  backup_checksum_mismatch: 'SHA256 不符',
+  backup_schema_mismatch: '数据结构不符',
+  unsupported_backup: '备份版本过新',
+  unsupported_schema: '数据结构不兼容',
+  corrupt_database: '数据库损坏',
+  database_locked: '数据库正被占用',
+  restore_requires_offline: '需要离线恢复',
+};
+const backupErrorText = err => {
+  const detail = err && err.data && err.data.detail;
+  if (typeof detail === 'string') return detail;
+  if (detail && typeof detail === 'object' && detail.message) return detail.message;
+  return (err && err.message) || '操作失败';
+};
+const backupRequest = async (method, path, body) => {
+  const response = await fetch(path, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : {},
+    body: body ? JSON.stringify(body) : undefined,
+    cache: 'no-store',
+  });
+  let data = null;
+  try { data = await response.json(); } catch { /* non-JSON error body */ }
+  if (!response.ok) {
+    const error = new Error('backup request failed');
+    error.status = response.status;
+    error.data = data;
+    throw error;
+  }
+  return data;
+};
+const backupSize = bytes => {
+  const n = Number(bytes) || 0;
+  if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
+  if (n >= 1024) return Math.max(1, Math.round(n / 1024)) + ' KB';
+  return n + ' B';
+};
+const backupTime = value => {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '未知时间' : date.toLocaleString('zh-CN', { hour12: false });
+};
+const backupName = item => String(item && item.name || '').split(/[\\/]/).pop();
+
+const askRestoreWord = name => new Promise(resolve => {
+  let done = false;
+  const finish = value => { if (!done) { done = true; resolve(value); } };
+  const modal = UI.modal({
+    title: '再次确认恢复',
+    body: '<p>即将用备份 <b>' + esc(name) + '</b> 覆盖当前数据库。此操作不可撤销，恢复前会自动创建安全副本。</p>' +
+      '<label class="field">请输入 <b>RESTORE</b> 确认<input id="backupConfirmInput" type="text" autocomplete="off" spellcheck="false"></label>',
+    onClose: () => finish(false),
+    actions: [
+      { label: '取消' },
+      { label: '确认恢复', kind: 'danger', onClick: () => {
+        const input = $('#backupConfirmInput', modal.el);
+        if (!input || input.value.trim() !== 'RESTORE') {
+          if (input) { input.setAttribute('aria-invalid', 'true'); input.focus(); }
+          return false;
+        }
+        finish(true);
+      } },
+    ],
+  });
+});
+
+const openBackupManager = async () => {
+  flush(true);
+  try { await Store.waitForIdle(); } catch { /* continue with cached data */ }
+  const desktop = document.documentElement.dataset.desktop === '1';
+  const modal = UI.modal({
+    title: '备份与恢复',
+    body: '<p class="backup-hint">正在读取备份列表…</p>',
+    actions: [{ label: '关闭' }],
+  });
+  const body = $('.m-body', modal.el);
+  let list = null;
+  const setStatus = (text, kind) => {
+    const node = $('#backupStatus', body);
+    if (node) { node.textContent = text; node.className = 'backup-status' + (kind ? ' ' + kind : ''); }
+  };
+  const render = () => {
+    if (!list) return;
+    const items = Array.isArray(list.items) ? list.items : [];
+    const rows = items.length ? items.map(item => {
+      const valid = Boolean(item.valid);
+      const error = item.error ? (BACKUP_ERROR_LABELS[item.error] || item.error) : '';
+      const badge = valid ? '<span class="backup-badge ok">已校验</span>'
+        : '<span class="backup-badge bad">不可用' + (error ? ' · ' + esc(error) : '') + '</span>';
+      const digest = item.sha256 ? '<span class="backup-sha">SHA256 ' + esc(String(item.sha256).slice(0, 12)) + '…</span>' : '';
+      const restore = desktop
+        ? '<button class="btn" data-bk="restore" data-name="' + esc(item.name) + '"' + (valid ? '' : ' disabled') + '>恢复</button>'
+        : '<button class="btn" disabled title="恢复仅在 Windows 桌面版可用">恢复</button>';
+      return '<div class="backup-item"><div class="backup-main"><b>' + esc(item.name) + '</b>' +
+        '<span>' + backupTime(item.created_at || item.modified_at) + ' · ' + backupSize(item.size) + '</span>' +
+        '<span class="backup-meta">' + badge + digest + '</span></div>' +
+        '<div class="backup-actions"><button class="btn" data-bk="verify" data-name="' + esc(item.name) + '">校验</button>' + restore + '</div></div>';
+    }).join('') : '<div class="backup-empty">还没有备份。点击“创建备份”生成第一份。</div>';
+    body.innerHTML = '<div class="backup-toolbar"><div><b>本地数据库备份</b>' +
+      '<p class="backup-hint">备份保存在应用数据目录的 backups 文件夹；恢复会覆盖当前数据库。</p>' +
+      (desktop ? '' : '<p class="backup-hint">Web 模式可创建和校验备份；恢复仅在 Windows 桌面版可用。</p>') +
+      '</div><button class="btn primary" data-bk="create">创建备份</button></div>' +
+      '<div id="backupStatus" class="backup-status" role="status"></div>' +
+      '<div class="backup-list">' + rows + '</div>';
+  };
+  const refresh = async () => {
+    try {
+      list = await backupRequest('GET', '/api/v2/backup/list');
+      render();
+    } catch (error) {
+      list = null;
+      body.innerHTML = '<p class="backup-hint">无法读取备份列表：' + esc(backupErrorText(error)) + '</p>' +
+        '<p class="backup-hint">请确认桌面版后端已启动，或稍后重试。</p>';
+    }
+  };
+  body.addEventListener('click', async event => {
+    const button = event.target.closest('[data-bk]');
+    if (!button || button.disabled) return;
+    const action = button.dataset.bk;
+    if (action === 'create') {
+      setStatus('正在创建备份…');
+      try {
+        flush(true);
+        await Store.waitForIdle();
+        const data = await backupRequest('POST', '/api/v2/backup/create');
+        UI.toast('备份已创建');
+        await refresh();
+        setStatus('已创建备份：' + backupName({ name: data.backup && data.backup.destination }));
+      } catch (error) {
+        setStatus('创建失败：' + backupErrorText(error), 'error');
+      }
+      return;
+    }
+    const name = button.dataset.name || '';
+    if (action === 'verify') {
+      setStatus('正在校验 ' + name + '…');
+      try {
+        await backupRequest('POST', '/api/v2/backup/verify', { name });
+        UI.toast('备份校验通过');
+        await refresh();
+        setStatus('校验通过：' + name);
+      } catch (error) {
+        setStatus('校验失败：' + backupErrorText(error), 'error');
+      }
+      return;
+    }
+    if (action === 'restore') {
+      if (!desktop) { setStatus('Web 模式不能恢复；请使用 Windows 桌面版。', 'error'); return; }
+      const item = list && Array.isArray(list.items) ? list.items.find(entry => entry.name === name) : null;
+      if (!item || !item.valid) { setStatus('该备份未通过校验，不能恢复。', 'error'); return; }
+      const first = await UI.confirmBox(
+        '恢复备份',
+        '将用备份 ' + name + ' 覆盖当前数据库。当前数据会先保存为安全副本，但恢复操作本身不可撤销。是否继续？',
+        '继续',
+        'danger'
+      );
+      if (!first) return;
+      const confirmed = await askRestoreWord(name);
+      if (!confirmed) return;
+      setStatus('正在恢复，请不要关闭窗口…');
+      try {
+        flush(true);
+        await Store.waitForIdle();
+        const result = await backupRequest('POST', '/api/v2/backup/restore', { name, confirm: 'RESTORE' });
+        UI.toast('恢复成功');
+        setStatus('恢复成功，正在重新加载。安全副本：' + (result.safety_backup || '无'), 'ok');
+        setTimeout(() => location.reload(), 1200);
+      } catch (error) {
+        const detail = error.data && error.data.detail;
+        if (detail && detail.rolled_back) {
+          setStatus('恢复失败，已自动回滚到恢复前数据库。' + (detail.safety_backup ? ' 安全副本：' + detail.safety_backup : ''), 'error');
+        } else if (detail && detail.code === 'restore_requires_offline') {
+          setStatus(backupErrorText(error), 'error');
+        } else {
+          setStatus('恢复失败：' + backupErrorText(error) + '。请勿继续写入，并按文档检查安全副本。', 'error');
+        }
+      }
+    }
+  });
+  await refresh();
+};
 
 document.addEventListener('keydown', e => {
   const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;

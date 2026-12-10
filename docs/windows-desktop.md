@@ -138,14 +138,23 @@ macOS、Linux、Android、iOS 的 AI 原生桥接尚未完成，不能把 Window
 - 旧版表由 SQLAlchemy create_all 补齐，不会删除或重建已有数据；V2 表只在桌面端数据库完全为空时创建。
 - 只要 notes 或 frontend_state 中已有任何一行，启动流程就不会自动创建 V2 表，也不会迁移旧数据。
 
-备份（先完全退出 Hephaestus）：
+应用内备份与恢复（源码中的 V2.0.2；V2.0.1 候选安装包尚未重建）：
+
+1. 打开右上角「…」→「备份与恢复」。
+2. 「创建备份」在 %LOCALAPPDATA%\Hephaestus\backups\ 生成 `hephaestus-*.db` 和 `.db.manifest.json`。
+3. 「校验」核对 manifest、大小、SHA256、SQLite 完整性和 schema。
+4. 「恢复」需要先确认覆盖，再输入 `RESTORE`。应用会创建并校验 `pre-restore-*.db`，自动处理 `-wal`/`-shm`，替换后重新校验；失败会自动回滚。
+5. 恢复成功后页面自动重新加载。安全副本保留在 backups\，不会自动删除。
+
+应用内恢复仅桌面版可用；Web 模式会返回 409 并提示使用 CLI。恢复时不要同时运行第二个 Hephaestus 实例。
+
+旧版/无界面方式（先完全退出 Hephaestus）：
 
     Copy-Item "$env:LOCALAPPDATA\Hephaestus\hephaestus.db" "D:\Backup\hephaestus-$(Get-Date -Format yyyyMMdd).db"
 
 如果同目录存在 hephaestus.db-wal / hephaestus.db-shm，请一起复制。
 
 恢复：退出应用后，把备份文件复制回 **%LOCALAPPDATA%\Hephaestus\hephaestus.db** 覆盖原文件。
-
 ### 导入旧数据
 
 1. 自动导入：首次启动且目标数据库不存在时，会检查程序目录旁的 data/hephaestus.db，

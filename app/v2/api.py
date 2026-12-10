@@ -11,6 +11,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.v2.ai.api import router as ai_router
+from app.v2.backup_api import router as backup_router
 from app.v2.contracts import (
     AppSettings,
     AppSettingsPatch,
@@ -240,3 +241,4 @@ def update_settings(payload: AppSettingsPatch, port: SqlAlchemyDataPort = Depend
 
 # AI config/chat routes live in a child router so the public prefix stays /api/v2/ai.
 router.include_router(ai_router)
+router.include_router(backup_router)
