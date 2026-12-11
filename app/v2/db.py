@@ -11,8 +11,9 @@ from collections.abc import Iterator
 from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.orm import Session
 
-from app.database import DATABASE_URL
+from app.database import DATABASE_FILE, DATABASE_URL
 from app.db_gate import database_gate
+from app.db_lock import database_file_lock
 from app.v2.models import V2Base
 
 _engine: Engine | None = None
@@ -50,10 +51,13 @@ def get_v2_engine() -> Engine:
 
 
 def create_v2_db(engine: Engine | None = None) -> None:
-    V2Base.metadata.create_all(bind=engine or get_v2_engine())
+    target = engine or get_v2_engine()
+    with database_file_lock(str(target.url), shared=True):
+        V2Base.metadata.create_all(bind=target)
 
 
 def get_v2_session() -> Iterator[Session]:
     with database_gate.read():
-        with Session(get_v2_engine(), expire_on_commit=False) as session:
-            yield session
+        with database_file_lock(DATABASE_FILE, shared=True):
+            with Session(get_v2_engine(), expire_on_commit=False) as session:
+                yield session

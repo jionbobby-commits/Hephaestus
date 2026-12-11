@@ -1,6 +1,6 @@
 # Hephaestus V2.0 文档
 
-本目录保存 V2.0 跨平台升级的阶段文档。V2.0.0 已于 2026-11-29 发布；阶段 A、B1、B2、B3、C1、C1.1、C2 与 C3 已实现。C3 完成 AI 聊天工作台、可配置人格与 Windows 桌面桥接。V2.0.1 的稳定性代码与后续文档已合入并推送 main（12-10 基线 7cbdf40，GitHub Actions 48309945088 成功）；2026-12-04 基于 45e4acb 重建 Windows 候选并完成最终回归，2026-12-05 完成远程同步与交付复核，2026-12-06 完成认证核实、备份/恢复和跨平台复核，2026-12-07 完成交付状态复核；2026-12-10 完成 V2.0.2 备份/恢复安全加固源码、桌面入口与测试（完整回归 212 passed / 1 skipped），尚未创建 Release，也未修改真实用户数据库。
+本目录保存 V2.0 跨平台升级的阶段文档。V2.0.0 已于 2026-11-29 发布；阶段 A、B1、B2、B3、C1、C1.1、C2 与 C3 已实现。C3 完成 AI 聊天工作台、可配置人格与 Windows 桌面桥接。V2.0.1 的稳定性代码与后续文档已合入并推送 main（12-10 基线 7cbdf40，GitHub Actions 48309945088 成功）；2026-12-04 基于 45e4acb 重建 Windows 候选并完成最终回归，2026-12-05 完成远程同步与交付复核，2026-12-06 完成认证核实、备份/恢复和跨平台复核，2026-12-07 完成交付状态复核。2026-12-11 完成 V2.0.2-rc.1 的跨进程数据库锁、完整 schema 校验、候选版本与文档准备（候选包构建状态以 12-11 报告为准），尚未创建 Release，也未修改真实用户数据库。
 
 | 文档 | 内容 |
 |---|---|
@@ -35,19 +35,22 @@
 | [2026-12-06 交付准备报告](../reports/2026-12-06-v2.0.1-delivery-readiness-report.md) | 认证核实、备份/恢复审查、候选包、跨平台与发布阻塞 |
 | [2026-12-07 交付状态复核报告](../reports/2026-12-07-v2.0.1-delivery-readiness-report.md) | Git/认证/CI 复核、候选包与签名、干净 Windows 状态、发布阻塞 |
 | [2026-12-10 V2.0.2 备份恢复加固报告](../reports/2026-12-10-v2.0.2-backup-restore-hardening.md) | manifest、安全副本、数据库闸门、自动回滚、WAL、API/UI 与测试结果 |
+| [2026-12-11 V2.0.2-rc.1 验证报告](../reports/2026-12-11-v2.0.2-rc-validation-report.md) | 跨进程锁、完整 schema、版本、四种候选产物、真实 WebView2 备份恢复与发布资格 |
 
 ## 当前状态
 
 - V2.0.0 稳定版：main 4e24b84，tag v2.0.0；GitHub Release 包含安装包、便携版、单文件版和 SHA256SUMS。
 - V2.0.1：稳定性代码 b0a30cd、合并 47c886d、报告 fe27dd1，基于 4e24b84；只做稳定性、安全和文档，不改变产品范围。当前 2.0.1 候选把版本号统一到 2.0.1，并于 2026-12-04 基于 main 45e4acb 在 dist/release-candidate/v2.0.1/ 重建 Windows 产物；尚未创建 Release。
-- V2.0.2（未发布）：2026-12-10 完成备份/恢复加固源码、API、桌面 UI、专项测试与真实 WebView2 验证；未重建安装包、未创建 Release、未改真实库。
+- V2.0.2（未发布源码）：2026-12-10 完成备份/恢复加固源码、API、桌面 UI、专项测试与真实 WebView2 验证。
+- V2.0.2-rc.1（RC 候选，未发布）：在 V2.0.2 基础上增加跨进程数据库建议锁、完整旧版/V2 schema 校验、manifest 完整性边界文案和版本统一；候选产物位于 `dist/release-candidate/v2.0.2-rc.1/`，尚未创建 Release，公开稳定版仍是 V2.0.0。
 - V2.0.0 基线测试：159 项 Python 测试，Windows 158 passed + 1 skipped；前端 DataPort Node 8 项、聊天 Node 5 项、移动端契约 6 项，tsc --noEmit 通过。
 - V2.0.1 候选本机完整测试（2026-12-04 重建）：pytest 195 passed、1 skipped（非 Windows 分支的 DPAPI 用例）、1 个既有 Starlette 弃用警告，耗时 255.35s；Node 前端 15 项、移动端契约 6 项、tsc --noEmit 与 compileall 通过；安装包测试 3 passed（29.56s）；打包后 AI 28/28、真实 WebView2 UI 22/22；安全/备份/AI 定向测试 77 passed、1 skipped；安装后的 docs/windows-desktop.md 与 VERSION 和仓库一致；真实用户库未改动。
 - V2.0.1 专项测试：AI 聊天 tests/test_v2_ai_chat.py 39 项（含 1200 段长流式输出）；数据库备份 9 项；安全头 4 项；Windows 稳定性 6 项；数据库连接/锁/性能基线已完成，无无界增长。完整数字见阶段报告。
 - V2.0.1 加固内容：会话锁引用计数与删除回收；CSP 和浏览器安全头；Markdown 链接白名单与原始 HTML 转义；SSE 断开/停止/生成中删除/异常 Provider 处理；SQLite 在线备份、校验、恢复前安全副本和原子替换；数据库 503 错误边界与桌面启动预检。
 - 2026-12-07 复核：main 与 origin/main 均为 c37f883，GitHub Actions 运行 47642847524（head c37f883）success；c7985f9、d5d405f 的 47641608533、47642525447 也成功；均为单 test job、Ubuntu/Python 3.12。候选 SHA256SUMS 全部匹配，安装包、onefile、onedir 均 NotSigned；标准 GCM 未识别现有凭据，普通 push --dry-run 失败；干净 Windows 环境仍不可用，验收未执行；真实用户库未改动。
-- 2026-12-10 V2.0.2 备份/恢复加固：manifest 与 SHA256 校验、SQLite 在线安全副本、进程内读写闸门、恢复后自动校验与失败回滚、WAL/SHM 处理、桌面端入口与 API。真实 WebView2 界面恢复通过；完整测试数字见 12-10 报告。已发布的 V2.0.0/V2.0.1 安装包未重建，暂不含应用内入口。
-- 能力边界：源码中的桌面版已有应用内备份/恢复入口，Web 模式仅可创建/校验；V2.0.0/V2.0.1 已发布或候选安装包需要重建后才包含。attachments 仍只保存元数据，没有上传端点和文件持久化流程。
+- 2026-12-10 V2.0.2 备份/恢复加固：manifest 与 SHA256 校验、SQLite 在线安全副本、进程内读写闸门、恢复后自动校验与失败回滚、WAL/SHM 处理、桌面端入口与 API。真实 WebView2 界面恢复通过；完整测试数字见 12-10 报告。
+- 2026-12-11 V2.0.2-rc.1：新增按数据库路径的跨进程 OS 建议锁（Windows `LockFileEx` / POSIX `flock`），会话/备份共享、恢复独占；schema 校验扩展到完整旧版和 V2 表/列并执行外键检查；manifest 文案明确“完整性不等于来源真实性”；版本统一为 2.0.2-rc.1，构建四种候选产物。完整 pytest 216 passed / 1 skipped；安装/升级/卸载、真实 WebView2 创建/校验/恢复通过。候选不等于发布。
+- 能力边界：源码中的桌面版已有应用内备份/恢复入口，Web 模式仅可创建/校验；V2.0.0 和 V2.0.1 历史安装包不含该入口。attachments 仍只保存元数据，没有上传端点和文件持久化流程。
 - 真实用户数据：frontend_state 1 行（7 条笔记、4 个标签）；notes 表 0 行；真实库 SHA256 仍为 e16595ccf1da0739d40a840ecb71557918d9d416f6a9b470fc9d36bf27aa8ef4，未执行真实迁移、未修改用户数据。
 - B1 已在独立副本上完成迁移、完整性、幂等、备份恢复演练；B3 已完成真实数据只读盘点、副本迁移、逐字段校验、回滚演练和迁移副本 UI 验收。
 - C1/C1.1 已完成 Provider 抽象、Ollama/OpenAI 兼容适配器、密钥托管、SSRF 与 Host/Origin 边界；C2 已完成 Capability Token、Conversation/Message 契约、流式/停止/重新生成和对话 API；C3 已完成 AI 聊天工作台、人格和 Windows pywebview 桥接。

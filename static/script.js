@@ -1200,7 +1200,7 @@ const openBackupManager = async () => {
     const rows = items.length ? items.map(item => {
       const valid = Boolean(item.valid);
       const error = item.error ? (BACKUP_ERROR_LABELS[item.error] || item.error) : '';
-      const badge = valid ? '<span class="backup-badge ok">已校验</span>'
+      const badge = valid ? '<span class="backup-badge ok">完整性已校验</span>'
         : '<span class="backup-badge bad">不可用' + (error ? ' · ' + esc(error) : '') + '</span>';
       const digest = item.sha256 ? '<span class="backup-sha">SHA256 ' + esc(String(item.sha256).slice(0, 12)) + '…</span>' : '';
       const restore = desktop
@@ -1213,6 +1213,7 @@ const openBackupManager = async () => {
     }).join('') : '<div class="backup-empty">还没有备份。点击“创建备份”生成第一份。</div>';
     body.innerHTML = '<div class="backup-toolbar"><div><b>本地数据库备份</b>' +
       '<p class="backup-hint">备份保存在应用数据目录的 backups 文件夹；恢复会覆盖当前数据库。</p>' +
+      '<p class="backup-hint">SHA256 只用于检查文件与 manifest 是否一致，不能证明备份来源可信；请只恢复自己创建的备份。</p>' +
       (desktop ? '' : '<p class="backup-hint">Web 模式可创建和校验备份；恢复仅在 Windows 桌面版可用。</p>') +
       '</div><button class="btn primary" data-bk="create">创建备份</button></div>' +
       '<div id="backupStatus" class="backup-status" role="status"></div>' +
@@ -1251,9 +1252,9 @@ const openBackupManager = async () => {
       setStatus('正在校验 ' + name + '…');
       try {
         await backupRequest('POST', '/api/v2/backup/verify', { name });
-        UI.toast('备份校验通过');
+        UI.toast('备份完整性校验通过');
         await refresh();
-        setStatus('校验通过：' + name);
+        setStatus('完整性校验通过：' + name);
       } catch (error) {
         setStatus('校验失败：' + backupErrorText(error), 'error');
       }

@@ -65,7 +65,7 @@ def test_backup_ui_create_verify_and_restore_with_confirmation() -> None:
         assert result.get("error") is None, result.get("error")
         assert result["backup_items"] == 1
         assert result["ui"]["after_create"]["status"].startswith("已创建备份：")
-        assert result["ui"]["after_verify"]["status"].startswith("校验通过：")
+        assert result["ui"]["after_verify"]["status"].startswith("完整性校验通过：")
         assert "恢复成功" in result["ui"]["after_restore_status"]["status"]
         assert "pre-restore-" in result["ui"]["after_restore_status"]["status"]
         assert result["restored_titles"] == ["UI 快照保留"]

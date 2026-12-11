@@ -34,8 +34,28 @@ def _make_db(path: Path, rows: list[str], *, state: str = "{\"theme\":\"dark\"}"
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path.as_posix())
     try:
-        conn.execute("CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL)")
-        conn.execute("CREATE TABLE frontend_state (id INTEGER PRIMARY KEY, payload TEXT)")
+        conn.execute(
+            """
+            CREATE TABLE notes (
+                id INTEGER PRIMARY KEY,
+                title TEXT NOT NULL,
+                content TEXT NOT NULL DEFAULT '',
+                category TEXT NOT NULL DEFAULT '未分类',
+                is_favorite BOOLEAN NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE frontend_state (
+                id INTEGER PRIMARY KEY,
+                payload TEXT NOT NULL DEFAULT '{}',
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
         conn.executemany(
             "INSERT INTO notes (title) VALUES (?)", [(row,) for row in rows]
         )
@@ -134,6 +154,63 @@ def test_backup_rejects_unsupported_schema(tmp_path: Path):
     with pytest.raises(BackupError) as caught:
         create_backup(db, tmp_path / "backups")
     assert caught.value.code == "unsupported_schema"
+
+
+def test_backup_accepts_complete_v2_schema(tmp_path: Path):
+    from sqlalchemy import create_engine
+
+    from app.v2.models import V2Base
+
+    db = tmp_path / "v2.db"
+    engine = create_engine("sqlite:///" + db.as_posix())
+    try:
+        V2Base.metadata.create_all(engine)
+    finally:
+        engine.dispose()
+
+    result = create_backup(db, tmp_path / "backups")
+    assert result.mode == "v2"
+    assert result.integrity == "ok"
+    verified = verify_backup(Path(result.destination))
+    assert verified.mode == "v2"
+    assert verified.integrity == "ok"
+    assert verified.schema_version == 1
+
+
+def test_backup_rejects_legacy_database_missing_current_columns(tmp_path: Path):
+    """A notes table with only id/title is not a usable current database."""
+    db = tmp_path / "old.db"
+    conn = sqlite3.connect(db.as_posix())
+    try:
+        conn.execute("CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL)")
+        conn.execute("CREATE TABLE frontend_state (id INTEGER PRIMARY KEY, payload TEXT)")
+        conn.commit()
+    finally:
+        conn.close()
+    with pytest.raises(BackupError) as caught:
+        create_backup(db, tmp_path / "backups")
+    assert caught.value.code == "unsupported_schema"
+    assert "content" in caught.value.message
+
+
+def test_backup_rejects_v2_database_missing_related_tables(tmp_path: Path):
+    """A v2_notes table alone must not be accepted as a complete V2 backup."""
+    from sqlalchemy import create_engine
+
+    from app.v2.models import V2Base
+
+    db = tmp_path / "v2.db"
+    engine = create_engine(f"sqlite:///{db.as_posix()}")
+    try:
+        V2Base.metadata.create_all(engine)
+        with engine.begin() as conn:
+            conn.exec_driver_sql("DROP TABLE v2_tags")
+    finally:
+        engine.dispose()
+    with pytest.raises(BackupError) as caught:
+        create_backup(db, tmp_path / "backups")
+    assert caught.value.code == "unsupported_schema"
+    assert "v2_tags" in caught.value.message
 
 
 def test_backup_size_and_checksum_tampering_is_rejected(tmp_path: Path):
@@ -420,6 +497,63 @@ def test_restore_rejects_backup_without_manifest(tmp_path: Path):
         restore_backup(bad, target)
     assert caught.value.code == "manifest_missing"
     assert backup_module.sha256_file(target) == before
+
+
+def test_restore_refuses_while_another_process_holds_shared_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """A real subprocess holding the shared lock must block restore.
+
+    This is the cross-process case that the in-process DatabaseGate cannot see.
+    The restore must time out without replacing the target, and must succeed
+    after the other process exits.
+    """
+    db = _make_db(tmp_path / "hephaestus.db", ["跨进程保留"])
+    backup = _backup(db, tmp_path)
+    before = backup_module.sha256_file(db)
+    project_root = Path(__file__).resolve().parent.parent
+    script = (
+        "import sys\n"
+        "from app.db_lock import database_file_lock\n"
+        "with database_file_lock(sys.argv[1], shared=True):\n"
+        "    print('locked', flush=True)\n"
+        "    sys.stdin.readline()\n"
+    )
+    holder = subprocess.Popen(
+        [sys.executable, "-c", script, str(db)],
+        cwd=project_root,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        env={**os.environ, "PYTHONPATH": str(project_root)},
+    )
+    try:
+        assert holder.stdout is not None
+        line = holder.stdout.readline().strip()
+        assert line == "locked", holder.stderr.read() if holder.stderr else ""
+        monkeypatch.setenv("HEPHAESTUS_DB_LOCK_TIMEOUT", "0.4")
+        with pytest.raises(BackupError) as caught:
+            restore_backup(backup, db, backup_dir=tmp_path / "safety")
+        assert caught.value.code == "database_locked"
+        assert backup_module.sha256_file(db) == before
+    finally:
+        if holder.stdin is not None:
+            try:
+                holder.stdin.write("release\n")
+                holder.stdin.flush()
+            except OSError:
+                pass
+        try:
+            holder.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            holder.kill()
+            holder.wait(timeout=5)
+
+    restored = restore_backup(backup, db, backup_dir=tmp_path / "safety")
+    assert restored.integrity == "ok"
+    assert _titles(db) == ["跨进程保留"]
 
 
 def test_list_backups_returns_newest_first_and_skips_symlinks(tmp_path: Path):

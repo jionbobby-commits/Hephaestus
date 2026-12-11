@@ -1,4 +1,4 @@
-"""Hephaestus V2.0.1 Windows 桌面端测试。
+"""Hephaestus V2.0.2 RC Windows 桌面端测试。
 
 覆盖范围：
 - 桌面入口可导入、参数解析；
@@ -121,7 +121,7 @@ def test_desktop_entry_importable() -> None:
 
     assert callable(entry.main)
     assert entry.__version__ == __version__
-    assert __version__ == "2.0.1"
+    assert __version__ == "2.0.2-rc.1"
 
 
 def test_parse_args_headless_flags() -> None:

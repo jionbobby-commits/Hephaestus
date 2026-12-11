@@ -1,4 +1,4 @@
-"""Release metadata consistency tests (V2.0.1)."""
+"""Release metadata consistency tests (V2.0.2 RC)."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 def test_application_version_is_consistent() -> None:
     from app.main import app
 
-    assert APP_VERSION == "2.0.1"
+    assert APP_VERSION == "2.0.2-rc.1"
     assert (PROJECT_ROOT / "VERSION").read_text(encoding="utf-8").strip() == APP_VERSION
     assert desktop_version == APP_VERSION
     assert app.version == APP_VERSION
@@ -23,15 +23,16 @@ def test_application_version_is_consistent() -> None:
 
 def test_pyinstaller_and_installer_metadata_match() -> None:
     version_info = (PROJECT_ROOT / "build" / "version_info.txt").read_text(encoding="utf-8")
-    assert "filevers=(2, 0, 1, 0)" in version_info
-    assert "prodvers=(2, 0, 1, 0)" in version_info
-    assert 'StringStruct("FileVersion", "2.0.1")' in version_info
-    assert 'StringStruct("ProductVersion", "2.0.1")' in version_info
+    assert "filevers=(2, 0, 2, 1)" in version_info
+    assert "prodvers=(2, 0, 2, 1)" in version_info
+    assert 'StringStruct("FileVersion", "2.0.2-rc.1")' in version_info
+    assert 'StringStruct("ProductVersion", "2.0.2-rc.1")' in version_info
 
     installer = (PROJECT_ROOT / "installer" / "Hephaestus.iss").read_text(encoding="utf-8")
-    assert '#define AppVersion "2.0.1"' in installer
-    assert "VersionInfoVersion=2.0.1" in installer
-    assert "VersionInfoProductVersion=2.0.1" in installer
+    assert '#define AppVersion "2.0.2-rc.1"' in installer
+    assert "VersionInfoVersion=2.0.2.1" in installer
+    assert "VersionInfoProductVersion=2.0.2.1" in installer
+    assert 'AppVerName={#AppName} {#AppVersion}' in installer
     assert "OutputBaseFilename=Hephaestus-Setup-{#AppVersion}" in installer
 
 

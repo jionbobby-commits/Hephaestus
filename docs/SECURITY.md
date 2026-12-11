@@ -1,6 +1,6 @@
 # 安全说明
 
-本文描述 Hephaestus V2.0.1（发布候选）的实际安全边界。它不是对公网部署的承诺；当前产品是单用户、单工作区的本机应用。
+本文描述 Hephaestus V2.0.2-rc.1（发布候选）的实际安全边界。它不是对公网部署的承诺；当前产品是单用户、单工作区的本机应用。公开稳定下载仍为 V2.0.0；V2.0.1/V2.0.2-rc.1 均为候选，不代表已发布。
 
 ## 信任边界
 
@@ -60,8 +60,10 @@ font-src 'self' data:; connect-src 'self'; worker-src 'none'
 - 数据库默认位于 `%LOCALAPPDATA%\Hephaestus\hephaestus.db`；Web 模式位于 `data/hephaestus.db`。
 - 备份使用 SQLite 在线备份 API，先写 `.partial`、`fsync`、完整性校验，再写 manifest 并原子替换。manifest 记录格式/应用版本、时间、文件名、大小、SHA256、schema、表结构和笔记数量；`verify` 会交叉核对 manifest 与实际文件。
 - 恢复先验证备份和 manifest，在目标同目录写临时数据库并校验 schema；然后为当前库创建 `pre-restore-*.db` 安全副本，验证通过后才 checkpoint/清理目标 `-wal`/`-shm`、原子替换并重新校验。替换前失败不改动目标；替换后校验失败自动回滚，回滚失败则保留故障文件和安全副本。
-- 应用内恢复只在 Windows 桌面单实例进程中开放（`HEPHAESTUS_DESKTOP=1`），并由进程内读写闸门阻止新请求、等待现有请求结束；Web 模式拒绝恢复。该闸门不能防止另一个独立进程直接写同一文件，因此恢复前仍应退出其他实例。
-- 备份只覆盖 SQLite 数据库，不包含 `secrets/ai-secrets.json`（DPAPI 密文，换机/换用户不可用）、日志和附件文件。manifest 没有密码学签名；能同时改写数据库和 manifest 的攻击者仍可能绕过 manifest 校验，实际 SQLite 完整性和 SHA256 仍会执行。
+- 应用内恢复只在 Windows 桌面单实例进程中开放（`HEPHAESTUS_DESKTOP=1`），并由进程内读写闸门阻止新请求、等待现有请求结束；Web 模式拒绝恢复。
+- 同时使用按数据库路径生成的跨进程 OS 建议锁：正常会话、建表和备份持共享锁，恢复持独占锁；Windows 使用 `LockFileEx`，POSIX 使用 `flock`。这能防止多个 Hephaestus 进程在备份/恢复时同时写库，但锁是协作式的：不遵守同一锁协议的第三方工具仍可直接打开 SQLite 文件。恢复时仍应关闭其他可能写库的程序。
+- 备份只覆盖 SQLite 数据库，不包含 `secrets/ai-secrets.json`（DPAPI 密文，换机/换用户不可用）、日志和附件文件。manifest 没有密码学签名；SHA256 只能证明文件与 manifest 一致、发现意外损坏，不能证明备份来源可信。能同时改写数据库并重写匹配 manifest 的攻击者仍可绕过，实际 SQLite 完整性和文件 SHA256 仍会执行。界面只宣称“完整性已校验”。
+- schema 校验要求旧版数据库包含 `notes` 的七个业务字段和 `frontend_state` 三字段；V2 数据库必须包含全部当前 V2 表和列，并通过 `PRAGMA foreign_key_check`。缺少字段的库会被拒绝，不会按“部分兼容”恢复。`note_count` 只是提示，不是逐条内容校验。
 - 备份文件和数据库一样是本机明文文件，依赖 Windows 用户目录权限保护；需要更强保护时请使用 BitLocker 或加密容器。
 - 卸载程序默认保留数据库和日志；删除 `%LOCALAPPDATA%\Hephaestus` 前请先备份。
 
@@ -88,6 +90,15 @@ font-src 'self' data:; connect-src 'self'; worker-src 'none'
 - 安装后的 docs/windows-desktop.md 和 VERSION 与仓库一致；安装包按设计不包含 README。
 - 代码审查与既有测试未发现 capability token 进入 URL、SQLite、localStorage 或日志；AI 请求仍通过 X-Hephaestus-Capability 请求头传递。
 - 本次未发现新的高危问题；未进行第三方渗透测试、代码签名验证或干净 Windows 虚拟机验收，结论仅覆盖本机构建、测试和代码审查范围。
+
+## 2026-12-11 V2.0.2-rc.1 复核
+
+- 备份/恢复新增跨进程建议锁。威胁模型覆盖同一用户下多个 Hephaestus 进程同时备份/恢复；不覆盖恶意程序、管理员权限攻击者或故意绕过锁协议的第三方 SQLite 工具。
+- 恢复锁顺序固定为“进程内写闸门 → 跨进程独占锁”，避免闸门与文件锁死锁；CLI 至少持跨进程独占锁。备份持共享锁。锁文件位于临时目录，按数据库规范化绝对路径的 SHA256 命名。
+- schema 校验改为完整表/列检查，并通过 `PRAGMA foreign_key_check`；缺列旧库和缺关联表的 V2 库均被拒绝。测试覆盖完整旧版 schema、完整 V2 schema、缺列、缺表。
+- manifest 完整性边界已写入 UI 和文档：SHA256 检测损坏和文件/manifest 不一致，不证明来源可信；同时伪造两者仍可绕过。
+- `note_count` 只作提示，不作为逐条内容完整性证明；SQLite `integrity_check`、文件 SHA256、schema 结构是实际校验。
+- 真实用户数据库本轮未写入；测试使用临时数据库和真实子进程锁竞争。未进行第三方渗透测试、代码签名或干净 Windows 虚拟机验收。
 
 ## 报告安全问题
 

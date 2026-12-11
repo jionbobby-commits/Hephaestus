@@ -14,17 +14,19 @@ installer/Hephaestus.iss 使用 Inno Setup 6 构建 Windows 安装包。
 2. 已安装 Inno Setup 6.5 或更高版本，默认路径：
    %LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe。
 3. VERSION、app/version.py、desktop/__init__.py、build/version_info.txt 和
-   Hephaestus.iss 中的版本号一致（当前 2.0.1）。
+   Hephaestus.iss 中的版本号一致（当前 2.0.2-rc.1，数值版本 2.0.2.1）。
 
 ## 构建命令
 
-    & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\Hephaestus.iss
+默认构建会使用 installer/Hephaestus.iss 中的默认 PayloadDir 和输出目录：
 
-输出：dist\installer\Hephaestus-Setup-2.0.1.exe
+    & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\Hephaestus.iss
 
 发布候选构建到独立目录时，用 PayloadDir 指向候选 onedir，并用绝对路径指定输出目录：
 
-    & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" /Qp "/DPayloadDir=$PWD\dist\release-candidate\v2.0.1\onedir\Hephaestus" "/O$PWD\dist\release-candidate\v2.0.1\installer" installer\Hephaestus.iss
+    & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" /Qp "/DPayloadDir=$PWD\dist\release-candidate\v2.0.2-rc.1\onedir\Hephaestus" "/O$PWD\dist\release-candidate\v2.0.2-rc.1\installer" installer\Hephaestus.iss
+
+输出：`dist\release-candidate\v2.0.2-rc.1\installer\Hephaestus-Setup-2.0.2-rc.1.exe`。候选产物不复制到 `dist\installer`，也不覆盖历史 Release 资产。
 
 ## 设计要点
 

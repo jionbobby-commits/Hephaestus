@@ -1,11 +1,14 @@
-# Hephaestus V2.0.0 Windows 安装与桌面版
+# Hephaestus Windows 安装与桌面版（V2.0.2-rc.1 候选）
 
-V2.0.0 在 V1.3.0 桌面包的基础上加入 AI 工作区、助手人格和桌面 capability token 桥接，
-并保留固定窗口布局：顶栏和侧栏固定，只有笔记列表和编辑区内部滚动。
-应用仍然是本地优先的：后端只监听 127.0.0.1，笔记保存在本机 SQLite 文件，不依赖浏览器。
+Hephaestus 是本地优先的 Windows 笔记与 AI 工作区。V2.0.2-rc.1 在 V2.0.0 的基础上加入
+V2 备份/恢复入口、跨进程数据库建议锁和完整 schema 校验；保留固定窗口布局：顶栏和侧栏固定，
+只有笔记列表和编辑区内部滚动。后端只监听 127.0.0.1，笔记保存在本机 SQLite 文件，不依赖浏览器。
 AI 请求只会发送到用户自己配置的 Provider：本机 Ollama 不出设备，在线 API 由用户明确选择。
 
-> **版本说明：** 本文的下载与安装命令针对当前稳定版 V2.0.0。V2.0.1 发布候选已在 dist/release-candidate/v2.0.1/ 完成 onedir、onefile、安装包和 SHA256 构建，并通过本机回归与升级验证；但尚未创建 GitHub Release。不要把候选产物当作正式发布包。详见[候选报告](reports/2026-12-02-v2.0.1-release-candidate-report.md)。
+> **版本说明：** 当前公开稳定下载仍是 **V2.0.0**。V2.0.2-rc.1 是发布候选，位于
+> `dist/release-candidate/v2.0.2-rc.1/`，尚未创建 GitHub Release，也不应作为正式发布包分发。
+> 本文的下载文件名保留 V2.0.0 示例；候选包构建与验证细节见
+> [2026-12-11 rc 验证报告](reports/2026-12-11-v2.0.2-rc-validation-report.md)。
 
 ## 系统要求
 
@@ -138,7 +141,7 @@ macOS、Linux、Android、iOS 的 AI 原生桥接尚未完成，不能把 Window
 - 旧版表由 SQLAlchemy create_all 补齐，不会删除或重建已有数据；V2 表只在桌面端数据库完全为空时创建。
 - 只要 notes 或 frontend_state 中已有任何一行，启动流程就不会自动创建 V2 表，也不会迁移旧数据。
 
-应用内备份与恢复（源码中的 V2.0.2；V2.0.1 候选安装包尚未重建）：
+应用内备份与恢复（V2.0.2-rc.1 候选包及源码包含；V2.0.0 / V2.0.1 历史安装包不含）：
 
 1. 打开右上角「…」→「备份与恢复」。
 2. 「创建备份」在 %LOCALAPPDATA%\Hephaestus\backups\ 生成 `hephaestus-*.db` 和 `.db.manifest.json`。
@@ -146,7 +149,14 @@ macOS、Linux、Android、iOS 的 AI 原生桥接尚未完成，不能把 Window
 4. 「恢复」需要先确认覆盖，再输入 `RESTORE`。应用会创建并校验 `pre-restore-*.db`，自动处理 `-wal`/`-shm`，替换后重新校验；失败会自动回滚。
 5. 恢复成功后页面自动重新加载。安全副本保留在 backups\，不会自动删除。
 
-应用内恢复仅桌面版可用；Web 模式会返回 409 并提示使用 CLI。恢复时不要同时运行第二个 Hephaestus 实例。
+应用内恢复仅桌面版可用；Web 模式会返回 409 并提示使用 CLI。恢复时会持跨进程独占锁，正常会话和备份持共享锁；锁是协作式的，恢复时仍应关闭其他可能写库的程序。
+
+备份边界：
+
+- SHA256 和 manifest 只能证明备份文件与 manifest 一致、发现意外损坏，不能证明备份来源可信。请只恢复自己创建或确认过来源的备份。
+- 旧版数据库必须包含 notes 的七个业务字段和 frontend_state 的三个字段；V2 数据库必须包含全部当前 V2 表和列并通过外键检查。缺字段的库会被拒绝。
+- note_count 只是提示，不是逐条内容校验；实际校验是 SQLite integrity_check、文件 SHA256 和 schema 结构检查。
+- manifest 无密码学签名；备份不包含 DPAPI 密钥、日志和附件文件。
 
 旧版/无界面方式（先完全退出 Hephaestus）：
 
@@ -155,6 +165,7 @@ macOS、Linux、Android、iOS 的 AI 原生桥接尚未完成，不能把 Window
 如果同目录存在 hephaestus.db-wal / hephaestus.db-shm，请一起复制。
 
 恢复：退出应用后，把备份文件复制回 **%LOCALAPPDATA%\Hephaestus\hephaestus.db** 覆盖原文件。
+
 ### 导入旧数据
 
 1. 自动导入：首次启动且目标数据库不存在时，会检查程序目录旁的 data/hephaestus.db，
@@ -194,32 +205,26 @@ backups\，最后原子替换目标数据库。任何一步失败都不会修改
     # 1. 生成正式图标（Pillow）
     .venv\Scripts\python.exe tools\make_icon.py
 
-    # 2. onedir（安装包使用这个产物）
-    .venv\Scripts\pyinstaller.exe --noconfirm --clean build\Hephaestus.spec
+    # 2. 版本号必须与 VERSION 一致；候选包构建到独立目录，不能覆盖稳定版产物
+    $rc = Join-Path $PWD "dist\release-candidate\v2.0.2-rc.1"
 
-    # 3. onefile
-    $env:HEPHAESTUS_ONEFILE = "1"
-    .venv\Scripts\pyinstaller.exe --noconfirm --clean build\Hephaestus.spec
-    Remove-Item Env:HEPHAESTUS_ONEFILE
-
-    # 4. 编译安装包（需要 Inno Setup 6 的 ISCC.exe）
-    & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\Hephaestus.iss
-
-    # 5. 便携版与校验和
-    Compress-Archive -Path dist\Hephaestus -DestinationPath dist\Hephaestus-Portable-2.0.0.zip -Force
-    Get-FileHash dist\installer\Hephaestus-Setup-2.0.0.exe, dist\Hephaestus-Portable-2.0.0.zip, dist\Hephaestus-2.0.0-onefile.exe -Algorithm SHA256
-
-V2.0.1 发布候选必须构建到独立目录，不能覆盖稳定版产物：
-
-    $rc = Join-Path $PWD "dist\release-candidate\v2.0.1"
-
+    # 3. onedir（安装包使用这个产物）
     .venv\Scripts\pyinstaller.exe --noconfirm --clean --distpath "$rc\onedir" --workpath "$rc\build-onedir" build\Hephaestus.spec
 
+    # 4. onefile
     $env:HEPHAESTUS_ONEFILE = "1"
     .venv\Scripts\pyinstaller.exe --noconfirm --clean --distpath "$rc\onefile" --workpath "$rc\build-onefile" build\Hephaestus.spec
     Remove-Item Env:HEPHAESTUS_ONEFILE
+    Copy-Item "$rc\onefile\Hephaestus.exe" "$rc\Hephaestus-2.0.2-rc.1-onefile.exe"
 
+    # 5. 安装包（需要 Inno Setup 6 的 ISCC.exe；/O 必须是绝对路径）
     & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" /Qp "/DPayloadDir=$rc\onedir\Hephaestus" "/O$rc\installer" installer\Hephaestus.iss
+
+    # 6. 便携版与校验和
+    Compress-Archive -Path "$rc\onedir\Hephaestus" -DestinationPath "$rc\Hephaestus-Portable-2.0.2-rc.1.zip" -Force
+    Get-FileHash "$rc\installer\Hephaestus-Setup-2.0.2-rc.1.exe", "$rc\Hephaestus-Portable-2.0.2-rc.1.zip", "$rc\Hephaestus-2.0.2-rc.1-onefile.exe", "$rc\onedir\Hephaestus\Hephaestus.exe" -Algorithm SHA256
+
+当前公开稳定版仍是 **V2.0.0**。V2.0.2-rc.1 候选只构建到独立目录；不要把候选产物复制到 `dist\installer` 或覆盖历史 Release 资产。构建完成后用 `SHA256SUMS.txt` 记录四个产物（包含 onedir 的 Hephaestus.exe）。
 
 - 打包配置：build/Hephaestus.spec，入口 desktop_launcher.py，静态资源 static/ 会一起打包。
 - 版本信息：VERSION、desktop/__init__.py、build/version_info.txt 和安装脚本中的版本号需要一致。

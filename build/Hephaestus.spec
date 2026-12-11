@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""Hephaestus V2.0.1 Windows 桌面端 PyInstaller 配置。
+"""Hephaestus V2.0.2 RC Windows 桌面端 PyInstaller 配置。
 
 用法：
     python -m PyInstaller --noconfirm --clean build/Hephaestus.spec          # onedir

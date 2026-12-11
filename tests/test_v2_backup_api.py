@@ -16,8 +16,28 @@ from app.v2.backup import RestoreError
 def _make_db(path: Path, titles: list[str]) -> Path:
     conn = sqlite3.connect(path.as_posix())
     try:
-        conn.execute("CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL)")
-        conn.execute("CREATE TABLE frontend_state (id INTEGER PRIMARY KEY, payload TEXT)")
+        conn.execute(
+            """
+            CREATE TABLE notes (
+                id INTEGER PRIMARY KEY,
+                title TEXT NOT NULL,
+                content TEXT NOT NULL DEFAULT '',
+                category TEXT NOT NULL DEFAULT '未分类',
+                is_favorite BOOLEAN NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE frontend_state (
+                id INTEGER PRIMARY KEY,
+                payload TEXT NOT NULL DEFAULT '{}',
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
         conn.executemany("INSERT INTO notes (title) VALUES (?)", [(t,) for t in titles])
         conn.execute("INSERT INTO frontend_state (id, payload) VALUES (1, '{}')")
         conn.commit()

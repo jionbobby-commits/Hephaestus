@@ -51,7 +51,7 @@ _RC_INSTALLER = (
     / "installer"
     / f"Hephaestus-Setup-{VERSION}.exe"
 )
-# V2.0.1 候选升级测试的起始版本（历史正式产物，不覆盖）。
+# 跨版本升级测试的起始版本（历史正式产物，不覆盖）。
 V2_0_0_INSTALLER = PROJECT_ROOT / "dist" / "installer" / "Hephaestus-Setup-2.0.0.exe"
 
 
@@ -315,7 +315,7 @@ def test_upgrade_uninstall_reinstall_keeps_data(tmp_path: Path) -> None:
     reason="需要本机保留 V2.0.0 正式安装包才能验证跨版本升级",
 )
 def test_v200_to_v201_upgrade_keeps_notes_tags_favorites(tmp_path: Path) -> None:
-    """V2.0.0 -> V2.0.1 覆盖升级必须保留旧数据，且不触碰真实用户库。"""
+    """V2.0.0 -> 当前 RC 覆盖升级必须保留旧数据，且不触碰真实用户库。"""
     target = tmp_path / "app"
     data_dir = tmp_path / "data"
     real_before = _sha256(REAL_DB) if REAL_DB.is_file() else None
@@ -377,8 +377,8 @@ def test_v200_to_v201_upgrade_keeps_notes_tags_favorites(tmp_path: Path) -> None
     # 同一 AppId、同一安装目录的覆盖升级。
     completed = _install(target)
     assert completed.returncode == 0, completed.stderr
-    assert (target / "VERSION").read_text(encoding="utf-8").strip() == "2.0.1"
-    assert _sha256(database) == database_hash, "V2.0.0 -> V2.0.1 升级修改了用户数据库"
+    assert (target / "VERSION").read_text(encoding="utf-8").strip() == VERSION
+    assert _sha256(database) == database_hash, "V2.0.0 -> 当前 RC 升级修改了用户数据库"
 
     process, payload = _start_app(target / "Hephaestus.exe", data_dir)
     try:

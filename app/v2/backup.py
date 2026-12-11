@@ -13,9 +13,15 @@ V2.0.2 hardens the original helper in four places:
   fails.  WAL/SHM files are checkpointed and removed only after the target is
   quiescent.
 
-The public API deliberately does not pretend that a filesystem replacement is
-safe while another process is writing.  Callers must supply an exclusive
-guard (the desktop API does) or run the CLI while the application is closed.
+The public API does not pretend that a filesystem replacement is safe while
+another process is writing.  Restore therefore takes an OS-level exclusive
+lock keyed by the absolute database path; normal sessions and backups take a
+shared lock.  The desktop API additionally supplies an in-process write gate.
+
+The manifest uses SHA-256 and an unsigned JSON document.  It detects accidental
+corruption and a manifest/database mismatch, but it is not a signature and
+cannot prove where a backup came from.  An attacker able to rewrite both the
+database and its manifest can produce a pair that passes these checks.
 """
 from __future__ import annotations
 
@@ -35,6 +41,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, ContextManager
 
+from app.db_lock import DatabaseLockTimeout, database_file_lock
 from app.version import APP_VERSION
 
 SQLITE_HEADER = b"SQLite format 3\x00"
@@ -198,6 +205,124 @@ def _count_notes(conn: sqlite3.Connection, tables: tuple[str, ...]) -> int | Non
     return None
 
 
+LEGACY_SCHEMA: dict[str, frozenset[str]] = {
+    "notes": frozenset(
+        {
+            "id",
+            "title",
+            "content",
+            "category",
+            "is_favorite",
+            "created_at",
+            "updated_at",
+        }
+    ),
+    "frontend_state": frozenset({"id", "payload", "updated_at"}),
+}
+
+# The current physical V2 schema. A backup that only contains v2_notes(id,title)
+# is not a usable V2 database; accepting it would make restore appear successful
+# while the first real query fails. Additive future columns are accepted because
+# this set is a lower bound, but a missing current table/column is rejected.
+V2_SCHEMA: dict[str, frozenset[str]] = {
+    "v2_notes": frozenset(
+        {
+            "id",
+            "title",
+            "content_html",
+            "content_text",
+            "category",
+            "is_favorite",
+            "favorited_at",
+            "is_trashed",
+            "trashed_at",
+            "created_at",
+            "updated_at",
+            "revision",
+            "extra_json",
+        }
+    ),
+    "v2_tags": frozenset({"id", "name", "color", "created_at", "updated_at"}),
+    "v2_note_tags": frozenset({"note_id", "tag_id"}),
+    "v2_attachments": frozenset(
+        {
+            "id",
+            "original_name",
+            "mime",
+            "size",
+            "sha256",
+            "kind",
+            "stored_name",
+            "created_at",
+        }
+    ),
+    "v2_note_attachments": frozenset({"note_id", "attachment_id"}),
+    "v2_settings": frozenset({"key", "value_json", "updated_at"}),
+    "v2_ai_providers": frozenset(
+        {
+            "id",
+            "kind",
+            "label",
+            "base_url",
+            "model",
+            "key_ref",
+            "created_at",
+            "updated_at",
+            "extra_json",
+        }
+    ),
+    "v2_conversations": frozenset(
+        {
+            "id",
+            "title",
+            "provider_id",
+            "model",
+            "created_at",
+            "updated_at",
+            "archived_at",
+            "revision",
+            "extra_json",
+        }
+    ),
+    "v2_messages": frozenset(
+        {
+            "id",
+            "conversation_id",
+            "role",
+            "content",
+            "status",
+            "sequence",
+            "client_id",
+            "error_code",
+            "created_at",
+            "updated_at",
+            "revision",
+        }
+    ),
+    "v2_schema_migrations": frozenset({"version", "applied_at", "checksum"}),
+    "v2_import_meta": frozenset({"key", "value"}),
+}
+
+
+def _require_schema(
+    conn: sqlite3.Connection, tables: tuple[str, ...], required: dict[str, frozenset[str]], label: str
+) -> None:
+    missing_tables = sorted(set(required) - set(tables))
+    if missing_tables:
+        raise BackupError(
+            "unsupported_schema",
+            f"{label}备份缺少表: {', '.join(missing_tables)}，与当前应用结构不兼容。",
+        )
+    for table, required_columns in required.items():
+        columns = _table_columns(conn, table)
+        missing = sorted(required_columns - columns)
+        if missing:
+            raise BackupError(
+                "unsupported_schema",
+                f"{label}备份的 {table} 表缺少字段: {', '.join(missing)}，与当前应用不兼容。",
+            )
+
+
 def _schema_info(
     conn: sqlite3.Connection, tables: tuple[str, ...]
 ) -> tuple[str, int | None]:
@@ -209,34 +334,26 @@ def _schema_info(
             "备份中没有 notes 或 v2_notes 表，无法确认它是 Hephaestus 数据库。",
         )
     if legacy:
-        if "frontend_state" not in tables:
-            raise BackupError(
-                "unsupported_schema",
-                "备份缺少 frontend_state 表，与当前应用结构不兼容。",
-            )
-        columns = _table_columns(conn, "notes")
-        if not {"id", "title"}.issubset(columns):
-            raise BackupError(
-                "unsupported_schema",
-                "备份的 notes 表结构不完整，与当前应用不兼容。",
-            )
+        _require_schema(conn, tables, LEGACY_SCHEMA, "旧版")
     if v2:
-        columns = _table_columns(conn, "v2_notes")
-        if not {"id", "title"}.issubset(columns):
+        _require_schema(conn, tables, V2_SCHEMA, "V2")
+        try:
+            foreign_keys = conn.execute("PRAGMA foreign_key_check").fetchall()
+        except sqlite3.Error as exc:
+            raise BackupError("unsupported_schema", "无法检查备份的 V2 外键。") from exc
+        if foreign_keys:
             raise BackupError(
-                "unsupported_schema",
-                "备份的 v2_notes 表结构不完整，与当前应用不兼容。",
+                "unsupported_schema", "备份的 V2 外键引用不完整，与当前应用不兼容。"
             )
+        row = conn.execute("SELECT max(version) FROM v2_schema_migrations").fetchone()
         version = 1
-        if "v2_schema_migrations" in tables:
-            row = conn.execute("SELECT max(version) FROM v2_schema_migrations").fetchone()
-            if row and row[0] is not None:
-                try:
-                    version = int(row[0])
-                except (TypeError, ValueError) as exc:
-                    raise BackupError(
-                        "unsupported_schema", "无法读取备份的 V2 schema 版本。"
-                    ) from exc
+        if row and row[0] is not None:
+            try:
+                version = int(row[0])
+            except (TypeError, ValueError) as exc:
+                raise BackupError(
+                    "unsupported_schema", "无法读取备份的 V2 schema 版本。"
+                ) from exc
         if version > SUPPORTED_SCHEMA_VERSION:
             raise BackupError(
                 "unsupported_schema",
@@ -476,7 +593,26 @@ def create_backup(
     *,
     prefix: str = DEFAULT_BACKUP_PREFIX,
 ) -> BackupResult:
-    """Create a verified, manifest-backed online snapshot of *source*."""
+    """Create a verified, manifest-backed online snapshot of *source*.
+
+    A shared cross-process lock is held for the whole snapshot.  A restore in
+    another process therefore cannot replace the file while SQLite is copying
+    pages out of it.
+    """
+    source_path = Path(source).expanduser()
+    try:
+        with database_file_lock(source_path, shared=True):
+            return _create_backup_unlocked(source_path, backup_dir, prefix=prefix)
+    except DatabaseLockTimeout as exc:
+        raise BackupError("database_locked", str(exc)) from exc
+
+
+def _create_backup_unlocked(
+    source: str | Path,
+    backup_dir: str | Path | None = None,
+    *,
+    prefix: str = DEFAULT_BACKUP_PREFIX,
+) -> BackupResult:
     source_path = Path(source).expanduser()
     if not source_path.is_file():
         raise BackupError("database_missing", "源数据库不存在。")
@@ -652,12 +788,39 @@ def restore_backup(
     backup_dir: str | Path | None = None,
     guard: ContextManager[Any] | None = None,
 ) -> RestoreResult:
-    """Restore *backup* into *target* with manifest and post-check protection.
+    """Restore *backup* into *target* under an exclusive cross-process lock.
 
-    *guard* must provide exclusive access to the target database.  The desktop
-    API supplies a process-wide read/write gate; the CLI intentionally has no
-    such guard, so users must close the application before running it.
+    *guard*, when supplied, is entered before the file lock so the process-wide
+    gate always precedes the cross-process lock.  The desktop API holds its
+    write gate outside this call and passes no guard; the CLI has no in-process
+    gate but still gets the cross-process lock.  Both orders are consistent, so
+    a reader waiting on the file lock cannot deadlock a writer waiting on the
+    gate.
     """
+    target_path = Path(target).expanduser()
+    guard_context = guard if guard is not None else nullcontext()
+    try:
+        with guard_context:
+            with database_file_lock(target_path, exclusive=True):
+                return _restore_backup_unlocked(
+                    backup,
+                    target_path,
+                    safety_backup=safety_backup,
+                    backup_dir=backup_dir,
+                    guard=None,
+                )
+    except DatabaseLockTimeout as exc:
+        raise BackupError("database_locked", str(exc)) from exc
+
+
+def _restore_backup_unlocked(
+    backup: str | Path,
+    target: str | Path,
+    *,
+    safety_backup: bool = True,
+    backup_dir: str | Path | None = None,
+    guard: ContextManager[Any] | None = None,
+) -> RestoreResult:
     backup_path = Path(backup).expanduser()
     if not backup_path.is_file():
         raise BackupError("database_missing", "备份文件不存在。")
