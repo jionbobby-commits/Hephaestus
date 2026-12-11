@@ -47,7 +47,7 @@ V2.0.1 已完成版本升级、Windows 候选构建、完整回归和远程同�
 - **文档与测试**：README、架构、迁移、安全、开发、路线图和阶段报告；完整 pytest、Node 前端、移动端契约、tsc 与 compileall。
 - **合并与推送（已完成）**：稳定性提交已以 --no-ff 合并到 main 并普通推送；2026-12-04 的四个文档提交也已在远程。未创建 V2.0.1 Release，未重建或替换 V2.0.0 资产。
 
-截至 2026-12-11：main 与 origin/main 均为 2969ac1，V2.0.2-rc.1 实现提交为 d57ddf8，报告与状态提交随后；2969ac1 的 GitHub Actions Tests（run 48568286965）成功。CI 只覆盖 Ubuntu/Python 3.12/pytest，不覆盖 Windows 构建、安装包、WebView2 或干净机器验收。候选产物位于 dist/release-candidate/v2.0.2-rc.1/，SHA256SUMS 与版本 2.0.2-rc.1 复核通过：安装包 22,697,694 字节、Portable 24,395,918 字节、onefile 24,579,149 字节、onedir EXE 12,215,575 字节；安装包与 EXE 均 NotSigned。本机完整 pytest 为 216 passed、1 skipped；真实 WebView2 创建/校验/恢复通过；V2.0.0→RC 覆盖升级、卸载/重装数据保留通过；真实用户库未改动。详见 docs/reports/2026-12-11-v2.0.2-rc-validation-report.md。
+截至 2026-12-11：远程 main 与 origin/main 均为 2969ac1；V2.0.2-rc.1 实现提交为 d57ddf8，报告及状态提交在本地，因本机缺少 github.com 认证凭据尚未推送。2969ac1 的 GitHub Actions Tests（run 48568286965）成功；新提交尚无 CI。CI 只覆盖 Ubuntu/Python 3.12/pytest，不覆盖 Windows 构建、安装包、WebView2 或干净机器验收。候选产物位于 dist/release-candidate/v2.0.2-rc.1/，SHA256SUMS 与版本 2.0.2-rc.1 复核通过：安装包 22,697,694 字节、Portable 24,395,918 字节、onefile 24,579,149 字节、onedir EXE 12,215,575 字节；安装包与 EXE 均 NotSigned。本机完整 pytest 为 216 passed、1 skipped；真实 WebView2 创建/校验/恢复通过；V2.0.0→RC 覆盖升级、卸载/重装数据保留通过；真实用户库未改动。详见 docs/reports/2026-12-11-v2.0.2-rc-validation-report.md。
 
 正式发布阻塞：干净 Windows 环境验收未执行；安装包、onefile、onedir 均未签名；尚未获得发布授权；V2.0.2-rc.1 尚未创建 Release。RC 候选包已包含应用内「备份与恢复」入口，但候选不等于稳定版，不得直接当作正式发布包分发。
 
