@@ -1,0 +1,113 @@
+name: Windows Build Validation
+
+# Windows Server 2025 package smoke test.
+# This does NOT replace Windows 11 desktop acceptance. It builds the same
+# onedir/installer inputs on a GitHub-hosted runner and exercises the existing
+# installer, backup API and database tests with temporary data only.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/windows-build-validation.yml"
+      - "build/**"
+      - "installer/**"
+
+permissions:
+  contents: read
+
+jobs:
+  windows-build:
+    name: windows-2025 build and package smoke
+    runs-on: windows-2025
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install Python dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install "pyinstaller==6.22.3" "pywebview==6.2.1" "pythonnet==3.2.1"
+
+      - name: Build onedir and verify version
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean build/Hephaestus.spec
+          if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed with exit code $LASTEXITCODE" }
+
+          $root = (Get-Location).Path
+          $exe = Join-Path $root "dist\Hephaestus\Hephaestus.exe"
+          if (-not (Test-Path -LiteralPath $exe)) { throw "Built onedir EXE not found: $exe" }
+
+          $version = (Get-Content -LiteralPath "VERSION" -Raw).Trim()
+          $reported = (& $exe --version | Out-String).Trim()
+          Write-Host "VERSION file: $version"
+          Write-Host "EXE --version: $reported"
+          if ($reported -ne "Hephaestus $version") {
+            throw "Version mismatch: expected Hephaestus $version, got $reported"
+          }
+
+          "HEPHAESTUS_TEST_ONEDIR=$exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          choco install innosetup --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "Chocolatey Inno Setup install failed" }
+
+          $candidates = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+          )
+          $iscc = $candidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $iscc) { throw "ISCC.exe not found after Inno Setup install" }
+          Write-Host "ISCC: $iscc"
+          "ISCC=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build installer and record evidence
+        shell: pwsh
+        run: |
+          $version = (Get-Content -LiteralPath "VERSION" -Raw).Trim()
+          & $env:ISCC /Qp "installer\Hephaestus.iss"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+
+          $installer = Join-Path (Get-Location).Path "dist\installer\Hephaestus-Setup-$version.exe"
+          if (-not (Test-Path -LiteralPath $installer)) { throw "Installer not found: $installer" }
+
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $installer).Hash
+          $size = (Get-Item -LiteralPath $installer).Length
+          @(
+            "version=$version",
+            "installer=$installer",
+            "size=$size",
+            "sha256=$hash"
+          ) | Set-Content -LiteralPath "build-evidence.txt" -Encoding utf8
+          Get-Content -LiteralPath "build-evidence.txt"
+          "HEPHAESTUS_TEST_INSTALLER=$installer" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Run Windows package tests
+        shell: pwsh
+        run: |
+          python -m pytest -q tests/test_installer.py tests/test_v2_backup_api.py tests/test_v2_backup.py 2>&1 | Tee-Object -FilePath pytest.log
+          $code = $LASTEXITCODE
+          if ($code -ne 0) { exit $code }
+
+      - name: Upload logs and build evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-build-validation-evidence
+          path: |
+            pytest.log
+            build-evidence.txt
+          if-no-files-found: warn
