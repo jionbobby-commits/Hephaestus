@@ -1588,6 +1588,7 @@ def main(argv: list[str] | None = None) -> int:
                     "message": exc.message,
                     "rolled_back": exc.rolled_back,
                     "safety_backup": exc.safety_backup,
+                    "attachment_safety": exc.attachment_safety,
                 },
                 ensure_ascii=False,
             )
