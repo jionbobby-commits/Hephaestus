@@ -695,7 +695,10 @@ def _read_attachment_manifest(
     if not isinstance(section, dict):
         raise BackupError("manifest_invalid", "备份 manifest 的附件清单格式不正确。")
     if section.get("included") is not True:
-        return _empty_attachments()
+        raise BackupError(
+            "manifest_invalid",
+            "备份 manifest 的附件段未启用，且不是旧版缺少附件段的格式。",
+        )
     sidecar = _attachments_path(backup)
     if section.get("directory") != sidecar.name:
         raise BackupError("manifest_invalid", "备份 manifest 的附件目录不一致。")
