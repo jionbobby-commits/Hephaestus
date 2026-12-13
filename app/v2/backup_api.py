@@ -105,10 +105,22 @@ def _http_error(exc: BackupError) -> HTTPException:
         code = status.HTTP_409_CONFLICT
     elif exc.code == "disk_full":
         code = status.HTTP_507_INSUFFICIENT_STORAGE
-    elif exc.code in {"unsafe_path", "unsupported_backup", "unsupported_schema"}:
+    elif exc.code in {
+        "unsafe_path",
+        "unsupported_backup",
+        "unsupported_schema",
+        "manifest_invalid",
+        "attachment_path_invalid",
+        "attachment_metadata_invalid",
+        "attachment_size_mismatch",
+        "attachment_checksum_mismatch",
+        "attachment_safety_required",
+    }:
         code = status.HTTP_422_UNPROCESSABLE_CONTENT
     elif exc.code in {"database_missing", "manifest_missing"}:
         code = status.HTTP_404_NOT_FOUND
+    elif exc.code in {"attachment_missing", "attachment_unreadable"}:
+        code = status.HTTP_409_CONFLICT
     else:
         code = status.HTTP_400_BAD_REQUEST
     return HTTPException(
@@ -153,10 +165,19 @@ def create_backup_file():
 def verify_backup_file(payload: BackupNameRequest):
     path, _ = _resolve_backup(payload.name)
     try:
-        info = backup_core.verify_backup(path)
+        info, attachments = backup_core.verify_backup_details(path)
     except BackupError as exc:
         raise _http_error(exc) from exc
-    return {"ok": True, "backup": info.as_dict()}
+    return {
+        "ok": True,
+        "backup": info.as_dict(),
+        "attachments": {
+            "included": bool(attachments["included"]),
+            "count": int(attachments["count"]),
+            "size": int(attachments["size"]),
+            "complete": True,
+        },
+    }
 
 
 @router.post("/restore")
@@ -208,6 +229,11 @@ def restore_backup_file(payload: RestoreRequest):
             "message": exc.message,
             "rolled_back": exc.rolled_back,
             "safety_backup": Path(exc.safety_backup).name if exc.safety_backup else None,
+            "attachment_safety": (
+                Path(exc.attachment_safety).name
+                if exc.attachment_safety
+                else None
+            ),
         }
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail) from exc
     except BackupError as exc:
@@ -230,4 +256,12 @@ def restore_backup_file(payload: RestoreRequest):
         "size": result.size,
         "mode": result.mode,
         "schema_version": result.schema_version,
+        "attachments_included": result.attachments_included,
+        "attachment_count": result.attachment_count,
+        "attachment_size": result.attachment_size,
+        "attachment_safety": (
+            Path(result.attachment_safety).name
+            if result.attachment_safety
+            else None
+        ),
     }

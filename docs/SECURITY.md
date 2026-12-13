@@ -58,14 +58,15 @@ font-src 'self' data:; connect-src 'self'; worker-src 'none'
 ## 数据与备份
 
 - 数据库默认位于 `%LOCALAPPDATA%\Hephaestus\hephaestus.db`；Web 模式位于 `data/hephaestus.db`。
-- 备份使用 SQLite 在线备份 API，先写 `.partial`、`fsync`、完整性校验，再写 manifest 并原子替换。manifest 记录格式/应用版本、时间、文件名、大小、SHA256、schema、表结构和笔记数量；`verify` 会交叉核对 manifest 与实际文件。
-- 恢复先验证备份和 manifest，在目标同目录写临时数据库并校验 schema；然后为当前库创建 `pre-restore-*.db` 安全副本，验证通过后才 checkpoint/清理目标 `-wal`/`-shm`、原子替换并重新校验。替换前失败不改动目标；替换后校验失败自动回滚，回滚失败则保留故障文件和安全副本。
+- 备份使用 SQLite 在线备份 API 取得一致的数据库快照，再按快照中的 `v2_attachments` 记录复制附件文件。先写 `.partial`、`fsync`、完整性校验，全部通过后才发布数据库、附件目录和 manifest。manifest 记录格式/应用版本、时间、数据库文件名、大小、SHA256、schema、表结构、笔记数量，以及附件目录、数量、总大小和每个附件的相对路径、大小、SHA256；`verify` 会交叉核对 manifest、数据库和所有附件文件。
+- 备份布局是一份逻辑备份：`hephaestus-*.db`、同名的 `.db.manifest.json`，以及同名的 `.db.attachments\` 目录。旧备份可以只有数据库，视为“仅数据库（旧备份）”；新备份始终写入附件段，即使附件数为 0。
+- 恢复先验证数据库和 manifest 中列出的全部附件，在临时位置准备并校验数据库和附件；然后为当前数据库创建 `pre-restore-*.db` 安全副本，并在替换前把现有附件目录移到同卷的 `.attachments.pre-restore-*` 安全目录。数据库和附件作为一个整体安装，随后重新校验两者。恢复会整体替换附件根目录，备份未包含的附件文件不会保留（旧目录作为安全副本保留）。替换前失败不改动目标；替换后失败会先回滚数据库，数据库回滚成功后再恢复旧附件目录；数据库回滚不可用或失败时，保留新数据库与已安装附件，并把旧附件目录留在安全副本中。旧备份不含附件时只恢复数据库，不删除现有附件。
 - 应用内恢复只在 Windows 桌面单实例进程中开放（`HEPHAESTUS_DESKTOP=1`），并由进程内读写闸门阻止新请求、等待现有请求结束；Web 模式拒绝恢复。
 - 同时使用按数据库路径生成的跨进程 OS 建议锁：正常会话、建表和备份持共享锁，恢复持独占锁；Windows 使用 `LockFileEx`，POSIX 使用 `flock`。这能防止多个 Hephaestus 进程在备份/恢复时同时写库，但锁是协作式的：不遵守同一锁协议的第三方工具仍可直接打开 SQLite 文件。恢复时仍应关闭其他可能写库的程序。
-- 备份只覆盖 SQLite 数据库，不包含 `secrets/ai-secrets.json`（DPAPI 密文，换机/换用户不可用）、日志和附件文件。manifest 没有密码学签名；SHA256 只能证明文件与 manifest 一致、发现意外损坏，不能证明备份来源可信。能同时改写数据库并重写匹配 manifest 的攻击者仍可绕过，实际 SQLite 完整性和文件 SHA256 仍会执行。界面只宣称“完整性已校验”。
+- 备份覆盖 SQLite 数据库和其中的附件文件，不包含 `secrets/ai-secrets.json`（DPAPI 密文，换机/换用户不可用）或日志。附件路径必须是数据库 `v2_attachments.stored_name` 中的相对路径；绝对路径、盘符、UNC、`..`、冒号/ADS、Windows 保留名和符号链接组件会被拒绝，恢复不会写到附件根目录之外。manifest 没有密码学签名；SHA256 只能证明文件与 manifest 一致、发现意外损坏，不能证明备份来源可信。能同时改写数据库、附件并重写匹配 manifest 的攻击者仍可绕过，实际 SQLite 完整性、schema 和每个附件的 SHA256 仍会执行。界面只宣称“完整性已校验”。
 - schema 校验要求旧版数据库包含 `notes` 的七个业务字段和 `frontend_state` 三字段；V2 数据库必须包含全部当前 V2 表和列，并通过 `PRAGMA foreign_key_check`。缺少字段的库会被拒绝，不会按“部分兼容”恢复。`note_count` 只是提示，不是逐条内容校验。
 - 备份文件和数据库一样是本机明文文件，依赖 Windows 用户目录权限保护；需要更强保护时请使用 BitLocker 或加密容器。
-- 卸载程序默认保留数据库和日志；删除 `%LOCALAPPDATA%\Hephaestus` 前请先备份。
+- 卸载程序默认保留数据库、附件和日志；删除 `%LOCALAPPDATA%\Hephaestus` 前请先备份。
 
 ## 已知限制
 

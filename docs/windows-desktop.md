@@ -130,10 +130,14 @@ macOS、Linux、Android、iOS 的 AI 原生桥接尚未完成，不能把 Window
 ## 数据目录与备份
 
     %LOCALAPPDATA%\Hephaestus\
-      hephaestus.db                     # SQLite 数据库（笔记与前端状态）
+      hephaestus.db                     # SQLite 数据库（笔记、附件元数据与前端状态）
+      attachments\                      # 附件文件，按 stored_name 的相对路径保存
       logs\hephaestus-desktop.log       # 运行日志（自动轮转，不记录笔记正文）
       config\                           # 预留配置目录
       backups\legacy-hephaestus-*.db    # 旧数据库导入前的备份
+      backups\hephaestus-*.db           # 应用内备份：数据库
+      backups\hephaestus-*.db.manifest.json  # 清单：路径、大小、SHA256
+      backups\hephaestus-*.db.attachments\   # 同一次备份的附件目录
 
 - 数据库不会写入 EXE 所在目录、PyInstaller 临时目录或只读目录；移动或重装程序不会丢失笔记。
 - Web 模式（uvicorn app.main:app）继续使用原来的 data/hephaestus.db 或 HEPHAESTUS_DATABASE_URL，
@@ -144,10 +148,10 @@ macOS、Linux、Android、iOS 的 AI 原生桥接尚未完成，不能把 Window
 应用内备份与恢复（V2.0.2-rc.1 候选包及源码包含；V2.0.0 / V2.0.1 历史安装包不含）：
 
 1. 打开右上角「…」→「备份与恢复」。
-2. 「创建备份」在 %LOCALAPPDATA%\Hephaestus\backups\ 生成 `hephaestus-*.db` 和 `.db.manifest.json`。
-3. 「校验」核对 manifest、大小、SHA256、SQLite 完整性和 schema。
-4. 「恢复」需要先确认覆盖，再输入 `RESTORE`。应用会创建并校验 `pre-restore-*.db`，自动处理 `-wal`/`-shm`，替换后重新校验；失败会自动回滚。
-5. 恢复成功后页面自动重新加载。安全副本保留在 backups\，不会自动删除。
+2. 「创建备份」在 %LOCALAPPDATA%\Hephaestus\backups\ 生成数据库 `hephaestus-*.db`、清单 `.db.manifest.json`，以及附件目录 `.db.attachments\`，三者属于同一份逻辑备份。
+3. 「校验」核对 manifest、数据库大小/SHA256/SQLite 完整性/schema，并逐个核对附件路径、大小和 SHA256。
+4. 「恢复」需要先确认覆盖，再输入 `RESTORE`。应用会为当前数据库创建并校验 `pre-restore-*.db`，同时把现有附件目录移到 `pre-restore-*` 安全目录；数据库和附件在临时位置校验通过后才整体安装，替换后重新校验；失败时先回滚数据库，成功后恢复旧附件目录，若数据库回滚不可用则保留故障文件和安全副本。
+5. 恢复成功后页面自动重新加载。数据库安全副本保留在 backups\；旧附件目录保留为 attachments 同级的隐藏 `.attachments.pre-restore-*` 目录。两者都不会自动删除。
 
 应用内恢复仅桌面版可用；Web 模式会返回 409 并提示使用 CLI。恢复时会持跨进程独占锁，正常会话和备份持共享锁；锁是协作式的，恢复时仍应关闭其他可能写库的程序。
 
@@ -156,15 +160,19 @@ macOS、Linux、Android、iOS 的 AI 原生桥接尚未完成，不能把 Window
 - SHA256 和 manifest 只能证明备份文件与 manifest 一致、发现意外损坏，不能证明备份来源可信。请只恢复自己创建或确认过来源的备份。
 - 旧版数据库必须包含 notes 的七个业务字段和 frontend_state 的三个字段；V2 数据库必须包含全部当前 V2 表和列并通过外键检查。缺字段的库会被拒绝。
 - note_count 只是提示，不是逐条内容校验；实际校验是 SQLite integrity_check、文件 SHA256 和 schema 结构检查。
-- manifest 无密码学签名；备份不包含 DPAPI 密钥、日志和附件文件。
+- 应用内备份包含数据库和附件文件；旧版本创建的备份可能只有数据库，界面会标记为「仅数据库（旧备份）」，恢复时不会删除现有附件。
+- 恢复要求备份中所有附件都可读且校验通过；缺失、损坏、路径非法或大小不符会拒绝恢复，不会降级成「只恢复数据库」。恢复会整体替换 attachments 目录，备份未包含的附件文件不会保留，但旧目录会作为安全副本保留。
+- 备份不包含 DPAPI 密钥和日志。manifest 无密码学签名；SHA256 只能证明数据与 manifest 一致，不能证明来源可信。
 
 旧版/无界面方式（先完全退出 Hephaestus）：
 
+下面的手工复制只用于没有附件的旧环境或应急排查，不是完整备份；它不会校验数据库与附件的一致性。有附件时请使用应用内「备份与恢复」。
+
     Copy-Item "$env:LOCALAPPDATA\Hephaestus\hephaestus.db" "D:\Backup\hephaestus-$(Get-Date -Format yyyyMMdd).db"
 
-如果同目录存在 hephaestus.db-wal / hephaestus.db-shm，请一起复制。
+如果同目录存在 hephaestus.db-wal / hephaestus.db-shm，请一起复制。如果有 attachments\，必须在同一停机窗口内与数据库一起复制到备份目录。
 
-恢复：退出应用后，把备份文件复制回 **%LOCALAPPDATA%\Hephaestus\hephaestus.db** 覆盖原文件。
+恢复：退出应用后，把备份文件复制回 **%LOCALAPPDATA%\Hephaestus\hephaestus.db**，并把备份的 attachments\ 放回 **%LOCALAPPDATA%\Hephaestus\attachments\**。两者必须来自同一个备份，否则可能出现数据库记录指向不存在或内容不一致的附件。
 
 ### 导入旧数据
 
@@ -243,7 +251,7 @@ backups\，最后原子替换目标数据库。任何一步失败都不会修改
 | 启动失败并提示端口/服务错误 | 查看 logs\hephaestus-desktop.log，或用 --port 指定端口 |
 | 数据看起来是旧的 | 确认数据目录：默认 %LOCALAPPDATA%\Hephaestus，可用 --data-dir 或 HEPHAESTUS_DATA_DIR 覆盖 |
 | 数据库被占用或写入失败 | 关闭其他正在使用该数据库的进程，检查数据目录写权限；应用不会强杀或重建数据库 |
-| 升级后想回到旧版本 | 先备份数据库，再运行旧版安装程序；数据库结构向前兼容，但降级前务必备份 |
+| 升级后想回到旧版本 | 先用应用内「备份与恢复」备份数据库和附件，再运行旧版安装程序；数据库结构向前兼容，但降级前务必备份 |
 | 需要脚本化验证 | Hephaestus.exe --self-test report.json --data-dir 临时目录 |
 
 日志默认位于 **%LOCALAPPDATA%\Hephaestus\logs\hephaestus-desktop.log**，最多保留 3 个 1MB 轮转文件。

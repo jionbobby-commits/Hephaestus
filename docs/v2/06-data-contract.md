@@ -62,10 +62,11 @@
 | mime | string <=255 | MIME |
 | size | int >=0 | 字节数 |
 | sha256 | 64 hex | 内容校验 |
+| stored_name | string <=255 | 附件根目录下的规范相对路径（POSIX 分隔符） |
 | kind | image/audio/document/other | 展示分类 |
 | created_at | ISO UTC | 上传时间 |
 
-笔记与附件为多对多：v2_note_attachments(note_id, attachment_id)。附件元数据独立存在，同一附件可被多篇笔记引用；删除一篇笔记只删除关联，不删除附件。附件二进制不在本契约中，B1 只定义元数据、关联和级联；上传/存储实现属于阶段 E。
+笔记与附件为多对多：v2_note_attachments(note_id, attachment_id)。附件元数据独立存在，同一附件可被多篇笔记引用；删除一篇笔记只删除关联，不删除附件。附件二进制存放在数据库旁的 attachments 根目录，由 `stored_name` 指向；备份/恢复会校验并复制这些文件。上传端点、下载 API 和前端附件管理仍属于阶段 E，B1 只定义元数据、关联和级联。
 
 ### AppSettings
 

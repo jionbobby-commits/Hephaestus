@@ -4,7 +4,7 @@
 
 Hephaestus（赫淮斯托斯）是一个使用 Python、FastAPI、SQLite 和 pywebview 构建的本地笔记项目。它提供浏览器中的 Web 版，也提供无需浏览器、双击即用的 Windows 桌面版；V2.0.0 在 Windows 桌面端加入 AI 工作区、助手人格和本地 AI 会话。笔记、标签和界面状态默认写入本机 SQLite 数据库，不上传云端。
 
-> **当前稳定版仍是 V2.0.0；V2.0.2 处于 RC 候选阶段。** main 分支已完成 V2.0.2 备份/恢复加固：跨进程数据库锁、完整 schema 校验、manifest 完整性边界、桌面/CLI 恢复保护，版本元数据为 **2.0.2-rc.1**。候选产物位于 `dist/release-candidate/v2.0.2-rc.1/`，用于本机验收，不覆盖 V2.0.0 或 V2.0.1 的历史资产，也**不是**正式发布。V2.0.0 Release 资产未改动，公开下载仍指向 V2.0.0；未创建 V2.0.2 GitHub Release。完整 pytest、四种候选产物和安装/升级/卸载验证结果见[2026-12-11 RC 验证报告](docs/reports/2026-12-11-v2.0.2-rc-validation-report.md)。干净 Windows 虚拟机验收和代码签名仍未完成。
+> **当前稳定版仍是 V2.0.0；V2.0.2 处于 RC 候选阶段。** main 分支已完成 V2.0.2 备份/恢复加固：跨进程数据库锁、完整 schema 校验、manifest 完整性边界、桌面/CLI 恢复保护，版本元数据为 **2.0.2-rc.1**。候选产物位于 `dist/release-candidate/v2.0.2-rc.1/`，用于本机验收，不覆盖 V2.0.0 或 V2.0.1 的历史资产，也**不是**正式发布。V2.0.0 Release 资产未改动，公开下载仍指向 V2.0.0；未创建 V2.0.2 GitHub Release。完整 pytest、四种候选产物和安装/升级/卸载验证结果见[2026-12-11 RC 验证报告](docs/reports/2026-12-11-v2.0.2-rc-validation-report.md)。当前 main 另有 2026-12-13 附件备份/恢复源码增量，尚未进入候选包，也尚未执行测试。干净 Windows 虚拟机验收和代码签名仍未完成。
 
 [![Tests](https://github.com/jionbobby-commits/Hephaestus/actions/workflows/tests.yml/badge.svg)](https://github.com/jionbobby-commits/Hephaestus/actions/workflows/tests.yml)
 [![Version](https://img.shields.io/badge/version-2.0.0-1f7a4a)](https://github.com/jionbobby-commits/Hephaestus/releases)
@@ -41,7 +41,7 @@ Hephaestus（赫淮斯托斯）是一个使用 Python、FastAPI、SQLite 和 pyw
 - **可离线使用**：安装桌面版后无需浏览器和网络；首次安装只需要系统具备 WebView2 Runtime。
 - **可验证的构建**：提供 Inno Setup 安装包、便携版 ZIP、单文件 EXE 和 SHA256 校验值。
 - **安全加固**：应用页面使用严格 CSP（禁止内联脚本和 eval）、同源连接和浏览器安全响应头；AI Markdown 只允许 http/https/mailto/页内锚点链接。
-- **可恢复的数据**：桌面版内置「备份与恢复」入口，使用 SQLite 在线备份 API 生成带 manifest 的快照；恢复前自动创建并校验安全副本，替换后校验失败会自动回滚。Web 模式只允许创建和校验，恢复必须使用桌面版或开发者 CLI。
+- **可恢复的数据**：桌面版内置「备份与恢复」入口，使用 SQLite 在线备份 API 生成带 manifest 的快照，并在同一次逻辑备份中复制 `v2_attachments` 登记的附件文件；恢复前分别为数据库和附件目录创建并校验安全副本，替换后校验失败会自动回滚。Web 模式只允许创建和校验，恢复必须使用桌面版或开发者 CLI。
 
 ## 下载 Windows 桌面版
 
@@ -83,7 +83,7 @@ Web 模式默认把数据库放在项目下的 data/hephaestus.db；桌面模式
 1. 从 [Release 页面](https://github.com/jionbobby-commits/Hephaestus/releases/tag/v2.0.0) 下载 Hephaestus-Setup-2.0.0.exe。
 2. 双击安装包。安装程序默认按当前用户安装到 %LOCALAPPDATA%\Programs\Hephaestus，无需管理员权限。
 3. 选择是否创建桌面快捷方式；开始菜单会创建「Hephaestus」入口。
-4. 安装完成后启动 Hephaestus。首次启动会在 %LOCALAPPDATA%\Hephaestus 创建数据库和日志目录。
+4. 安装完成后启动 Hephaestus。首次启动会在 %LOCALAPPDATA%\Hephaestus 创建数据库、附件和日志目录。
 5. 如果系统缺少 WebView2 Runtime，程序会显示中文提示并给出微软官方下载地址，不会静默退出。
 
 静默安装示例：
@@ -94,7 +94,7 @@ Hephaestus-Setup-2.0.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="D
 
 **升级**：直接运行新版本安装包覆盖安装即可。安装程序使用固定 AppId，程序文件被替换，%LOCALAPPDATA%\Hephaestus 中的数据库不会被覆盖。
 
-**卸载**：从「设置 → 应用」或开始菜单卸载。卸载默认保留用户数据库和日志；如需彻底清理，请在确认已备份后手动删除 %LOCALAPPDATA%\Hephaestus。
+**卸载**：从「设置 → 应用」或开始菜单卸载。卸载默认保留用户数据库、附件和日志；如需彻底清理，请在确认已备份后手动删除 %LOCALAPPDATA%\Hephaestus。
 
 更完整的安装、升级、备份和故障排查说明见 [docs/windows-desktop.md](docs/windows-desktop.md)。
 
@@ -157,10 +157,10 @@ PyInstaller 打包为 onedir / onefile；Inno Setup 生成安装包
 
 | 模式 | 数据库 | 其他文件 |
 |---|---|---|
-| Windows 桌面版 | %LOCALAPPDATA%\Hephaestus\hephaestus.db | logs\、config\、backups\ |
+| Windows 桌面版 | %LOCALAPPDATA%\Hephaestus\hephaestus.db | attachments\、logs\、config\、backups\ |
 | Web 版 | data/hephaestus.db | 项目目录下 data\ |
 
-- 数据库、日志和备份都在本机，不包含上传或云同步逻辑。
+- 数据库、附件、日志和备份都在本机，不包含上传或云同步逻辑。
 - AI 请求只会发送到用户选择的 Provider：本机 Ollama 不离开设备；在线 API 由用户明确配置。
 - AI Provider 密钥由系统密钥存储保管，不写入前端存储、URL、日志或 Git；capability token 只在本机内存和桌面原生桥中存在。
 - 日志只记录启动、端口、健康检查和错误信息，不记录笔记正文或密钥。
@@ -176,52 +176,54 @@ PyInstaller 打包为 onedir / onefile；Inno Setup 生成安装包
 **应用内备份与恢复（Windows 桌面版）**
 
 1. 打开右上角「…」菜单，选择「备份与恢复」。
-2. 点击「创建备份」，应用会在数据库同级的 `backups` 目录生成带时间戳的 `.db` 文件和配套 `.db.manifest.json`。
-3. 点击「校验」可重新检查备份的 manifest、文件大小、SHA256、SQLite 完整性和 schema 结构。
-4. 恢复时先点击「恢复」，确认覆盖提示，再输入 `RESTORE`。应用会阻止新的数据库写入、等待现有请求结束，创建并校验 `pre-restore-*.db` 安全副本，然后才替换数据库。
-5. 替换后会重新打开数据库并执行完整性检查；失败时自动用已验证的安全副本回滚，并在界面显示回滚结果。成功后会重新加载页面。
+2. 点击「创建备份」，应用会在数据库同级的 `backups` 目录生成带时间戳的 `.db`、配套 `.db.manifest.json` 和同名 `.db.attachments\` 目录。备份包含数据库以及在 `v2_attachments` 中登记、且能在附件根目录找到的附件文件；未被任何记录引用的散落文件不会进入备份。
+3. 点击「校验」会重新检查备份的 manifest、数据库大小与 SHA256、SQLite 完整性、schema 结构，以及每个附件的相对路径、大小和 SHA256。缺失、损坏或无法读取的附件会让备份创建或校验明确失败，不会生成“看似完整”的备份。
+4. 恢复时先点击「恢复」，确认覆盖提示，再输入 `RESTORE`。应用会阻止新的数据库写入、等待现有请求结束，先完整校验数据库和全部附件，再创建并校验 `pre-restore-*.db` 和附件目录安全副本，然后才替换。
+5. 数据库和附件会作为一个整体恢复：备份包含附件时，附件根目录会被整体替换；失败时先回滚数据库，成功后恢复旧附件目录，若仅部分完成，界面会显示回滚状态。旧版仅数据库备份恢复时不会删除当前附件目录。成功后会重新加载页面。
 
 应用内恢复只在 Windows 桌面版开放；Web 模式会拒绝恢复。恢复会对数据库文件加操作系统级独占锁，正常会话和备份持共享锁，桌面端还叠加进程内写闸门。锁是按数据库绝对路径生成的**协作式**建议锁：它能阻止其他同样使用本模块的 Hephaestus 进程（桌面、Web、CLI）在恢复期间读写，但不能阻止完全绕过本模块的第三方程序；因此恢复前仍应关闭其他可能打开该数据库的工具。
 
 **备份目录与安全副本**
 
-- 默认位置：`%LOCALAPPDATA%\Hephaestus\backups\`，可用环境变量 `HEPHAESTUS_BACKUP_DIR` 覆盖。
-- 备份文件：`hephaestus-YYYYmmdd-HHMMSS-ffffff.db`，配套 manifest 为同名 `.db.manifest.json`。
-- 恢复前安全副本：`pre-restore-YYYYmmdd-HHMMSS-ffffff.db`。安全副本不会被自动删除；恢复失败时也会保留，供人工排查或再次恢复。
+- 默认位置：`%LOCALAPPDATA%\Hephaestus\backups\`，可用环境变量 `HEPHAESTUS_BACKUP_DIR` 覆盖。附件根目录默认是 `%LOCALAPPDATA%\Hephaestus\attachments\`，可用 `HEPHAESTUS_ATTACHMENT_DIR` 覆盖。
+- 备份文件：`hephaestus-YYYYmmdd-HHMMSS-ffffff.db`，配套 manifest 为同名 `.db.manifest.json`，附件为同名 `.db.attachments\` 目录。三者必须一起移动或归档。只有 manifest 中没有附件段的旧备份才按仅数据库备份处理；新版备份若缺少附件目录或任一附件，会被校验拒绝。
+- 恢复前安全副本：数据库为 `pre-restore-YYYYmmdd-HHMMSS-ffffff.db`；附件目录为同级的 `.attachments.pre-restore-*`。安全副本不会被自动删除；恢复失败时也会保留，供人工排查或再次恢复。
 - 应用不会自动清理旧备份，也不会执行定时备份；请按磁盘空间自行归档或删除。
 
 **命令行备份与恢复（开发者/离线场景）**
 
 ```powershell
-# 备份：默认写入数据库同级的 backups\，先校验源库，再生成带 manifest 的副本
+# 备份：默认写入数据库同级的 backups\，先校验源库，再生成带 manifest 的数据库和附件副本
 python -m app.v2.backup backup "$env:LOCALAPPDATA\Hephaestus\hephaestus.db"
 
-# 校验备份（会核对 manifest、大小、SHA256、SQLite 完整性和 schema）
+# 校验备份（会核对 manifest、数据库大小/SHA256/SQLite/schema，以及全部附件路径/大小/SHA256）
 python -m app.v2.backup verify "$env:LOCALAPPDATA\Hephaestus\backups\hephaestus-20261130-120000.db"
 
 # 恢复：必须先退出应用；恢复前自动把当前库另存为已验证的 pre-restore-<时间>.db
 python -m app.v2.backup restore "$env:LOCALAPPDATA\Hephaestus\backups\hephaestus-20261130-120000.db" "$env:LOCALAPPDATA\Hephaestus\hephaestus.db"
 ```
 
-备份通过 SQLite 在线备份 API 创建，不直接复制正在使用的数据库文件；先写 `.partial`、`fsync`、`PRAGMA integrity_check`，再写 manifest 并原子重命名。备份全程持跨进程共享锁。恢复先获取跨进程独占锁，再验证备份和 manifest，在目标目录写临时数据库并校验，创建当前库的安全副本，检查 `-wal`/`-shm` 后原子替换。替换前的任何失败都不会改动目标库；替换后的最终校验失败会自动回滚，若回滚也失败则保留故障文件和安全副本并报告失败。锁是协作式的，只有使用同一锁实现的进程会互相阻塞。
+备份通过 SQLite 在线备份 API 创建数据库快照，不直接复制正在使用的数据库文件；数据库先写 `.partial`、`fsync`、执行 `PRAGMA integrity_check`，再从该快照读取 `v2_attachments`，逐个校验路径、大小和 SHA256 并复制到 `.attachments.partial`。数据库、附件目录和 manifest 依次原子发布，最后按 manifest 整体复核。备份全程持跨进程共享锁。
 
-**当前备份能力边界**：备份只包含 SQLite 数据库，不包含 `secrets/ai-secrets.json`、日志或附件文件（附件目前只有元数据）。manifest 记录格式版本、应用版本、创建时间、文件名、大小、SHA256、schema 和笔记数量，用于一致性校验，但**没有密码学签名**。
+恢复先获取跨进程独占锁，再验证数据库、schema 和全部附件；在临时位置准备并校验数据库和完整附件目录，创建当前数据库的安全副本，并把当前附件目录移动到同卷的安全位置，检查 `-wal`/`-shm` 后替换数据库和附件目录，最后重新校验数据库和每个已安装附件。替换前的任何失败都不会改动目标；替换后的失败会先回滚数据库，成功后恢复旧附件目录；若数据库回滚不可用或失败，则保留新数据库、已安装附件和旧附件安全副本，并报告需要手工处理。旧版仅数据库备份恢复时不会改动当前附件目录。锁是协作式的，只有使用同一锁实现的进程会互相阻塞。
+
+**当前备份能力边界**：备份包含 SQLite 数据库，以及在 `v2_attachments` 中登记、位于附件根目录下的附件文件；不包含未被数据库引用的散落文件、`secrets/ai-secrets.json` 或日志。manifest 记录格式版本、应用版本、创建时间、数据库文件名/大小/SHA256、schema 和笔记数量，以及附件目录名、附件数量/总大小和每个附件的相对路径/大小/SHA256，用于一致性校验，但**没有密码学签名**。
 
 - **完整性不等于来源真实性**：SHA256 能发现文件损坏、文件与 manifest 不一致；它不能证明备份来自可信设备或可信用户。能同时改写数据库并重写匹配 manifest 的攻击者仍可构造出通过校验的一对文件。界面只写「完整性已校验」，不宣称「可信备份」或「防伪」。
 - **schema 检查**：旧版数据库必须包含 `notes(id,title,content,category,is_favorite,created_at,updated_at)` 和 `frontend_state(id,payload,updated_at)`；V2 数据库必须包含当前全部 V2 表和列，并通过 `PRAGMA foreign_key_check`。缺少字段的旧库会明确拒绝，而不是当作兼容。
 - **笔记数量不是内容校验**：`note_count` 只用于展示和提示，不能证明每一条笔记内容完整；真正的校验是 SQLite `integrity_check`、文件 SHA256 和 schema 结构检查。
 - 备份格式版本 1、schema 版本 1；高于当前支持版本的备份会被拒绝。
-- V2.0.0 与 V2.0.1 的历史安装包不包含当前备份界面；V2.0.2-rc.1 候选包才包含。历史包仍可用上方 CLI 或手动方式。
+- V2.0.0 与 V2.0.1 的历史安装包不包含当前备份界面；V2.0.2-rc.1 候选包包含数据库备份界面，但不包含 2026-12-13 的附件增量。历史包仍可用上方 CLI 或手动方式。
 
 **已发布版本的备份方式**
 
-当前公开下载的 V2.0.0 和不包含备份界面的历史 V2.0.1 候选包仍可使用手动或 CLI 方式：先完全退出 Hephaestus，复制 `%LOCALAPPDATA%\Hephaestus\hephaestus.db` 到安全位置；恢复时退出应用，用备份文件覆盖该路径，再启动确认。不要在应用运行时直接覆盖数据库文件。
+当前公开下载的 V2.0.0 和不包含备份界面的历史 V2.0.1 候选包仍可使用手动或 CLI 方式：先完全退出 Hephaestus，把 `%LOCALAPPDATA%\Hephaestus\hephaestus.db` 和 `attachments\` 目录一起复制到安全位置；恢复时退出应用，用同一批文件覆盖数据库和附件目录，再启动确认。不要在应用运行时直接覆盖数据库或附件文件。
 
-**V2 数据迁移**：V2.0.0 不会自动迁移已有旧数据库。全新安装且数据库完全为空时，桌面端会建立 V2 表结构；已有 notes 或 frontend_state 数据会继续以旧版模式运行。真实迁移必须使用显式、带备份和校验的 B1 流程，先演练再执行。
+**V2 数据迁移**：V2.0.0 不会自动迁移已有旧数据库。全新安装且数据库完全为空时，桌面端会建立 V2 表结构；已有 notes 或 frontend_state 数据会继续以旧版模式运行。真实迁移必须使用显式、带备份和校验的 B1 流程，先把数据库和附件目录一起备份，再演练和校验；不要只迁移数据库。
 
-**迁移到另一台电脑**：在新电脑安装同版本或更新版本，首次启动后退出，再用旧数据库覆盖新数据库；或者使用桌面版的 --import-db 参数导入旧库（会先写入 backups\ 备份，再校验并替换）。
+**迁移到另一台电脑**：优先使用应用内备份/恢复，把备份的 `.db`、`.manifest.json` 和 `.db.attachments\` 一起带到新电脑。手动迁移时，在新电脑安装同版本或更新版本，首次启动后退出，再用旧数据库覆盖新数据库，并把旧 `attachments\` 复制到新数据目录的 `attachments\`。桌面版 `--import-db` 只导入数据库（会先写入 backups\ 备份再校验替换），不会复制附件，使用后必须另外复制附件目录。
 
-**从 Web 版迁移到桌面版**：退出两个程序，把 data/hephaestus.db 复制为桌面数据库，或使用 --import-db。操作前请备份。
+**从 Web 版迁移到桌面版**：退出两个程序，把 `data/hephaestus.db` 复制为桌面数据库，并把 `data/attachments\` 复制到桌面数据目录的 `attachments\`；`--import-db` 只导入数据库，附件需单独复制。操作前请备份。
 
 ## 开发环境与本地运行
 
@@ -288,7 +290,7 @@ npx tsc --noEmit
 - tests/test_v2_ai_chat.py：锁生命周期、客户端断线、停止后重发、生成中删除会话、Provider 坏响应、1200 段长流式输出完整性。
 - tests/test_windows_stability.py：真实 headless 子进程反复启停、损坏/锁定数据库、数据目录不可用、端口释放和启动失败 JSON。
 
-V2.0.2-rc.1 回归（2026-12-11）：候选包构建前的 pytest 为 **213 passed、4 skipped**；四种候选产物构建完成后，完整 pytest 为 **216 passed、1 skipped**，1 个既有 Starlette 弃用警告，耗时 251.31s。跳过项是非 Windows DPAPI 分支；没有删除或跳过测试来制造通过。Node 前端 15 项、移动端契约 6 项、TypeScript 与 compileall 均通过；安装/升级/卸载、四种候选包和真实 WebView2 备份恢复结果见 [2026-12-11 RC 验证报告](docs/reports/2026-12-11-v2.0.2-rc-validation-report.md)。
+V2.0.2-rc.1 回归（2026-12-11）：候选包构建前的 pytest 为 **213 passed、4 skipped**；四种候选产物构建完成后，完整 pytest 为 **216 passed、1 skipped**，1 个既有 Starlette 弃用警告，耗时 251.31s。跳过项是非 Windows DPAPI 分支；没有删除或跳过测试来制造通过。2026-12-13 的附件备份/恢复源码增量没有在本轮运行 pytest，也没有加入上述统计，测试留待后续阶段集中执行。Node 前端 15 项、移动端契约 6 项、TypeScript 与 compileall 均通过；安装/升级/卸载、四种候选包和真实 WebView2 备份恢复结果见 [2026-12-11 RC 验证报告](docs/reports/2026-12-11-v2.0.2-rc-validation-report.md)。
 
 V2.0.1 发布候选的历史本机结果为 pytest 195 passed / 1 skipped，候选包位于 `dist/release-candidate/v2.0.1/`；保留该记录仅用于追溯，不代表当前版本。
 
@@ -349,7 +351,7 @@ tools/
 当前安装包未做代码签名，Windows 可能显示未知发布者。请核对下载页面的 SHA256 后再决定是否运行；不要从第三方站点下载。
 
 **Q：安装后数据在哪里？卸载会删除吗？**
-桌面版数据在 %LOCALAPPDATA%\Hephaestus。卸载程序只删除安装目录中的程序文件，默认保留数据库和日志。
+桌面版数据在 %LOCALAPPDATA%\Hephaestus。卸载程序只删除安装目录中的程序文件，默认保留数据库、附件和日志。
 
 **Q：Web 版和桌面版能共用数据吗？**
 可以手动迁移，但不要同时让两个实例写同一个数据库。迁移前先退出程序并备份。

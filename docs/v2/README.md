@@ -50,7 +50,7 @@
 - 2026-12-07 复核：main 与 origin/main 均为 c37f883，GitHub Actions 运行 47642847524（head c37f883）success；c7985f9、d5d405f 的 47641608533、47642525447 也成功；均为单 test job、Ubuntu/Python 3.12。候选 SHA256SUMS 全部匹配，安装包、onefile、onedir 均 NotSigned；标准 GCM 未识别现有凭据，普通 push --dry-run 失败；干净 Windows 环境仍不可用，验收未执行；真实用户库未改动。
 - 2026-12-10 V2.0.2 备份/恢复加固：manifest 与 SHA256 校验、SQLite 在线安全副本、进程内读写闸门、恢复后自动校验与失败回滚、WAL/SHM 处理、桌面端入口与 API。真实 WebView2 界面恢复通过；完整测试数字见 12-10 报告。
 - 2026-12-11 V2.0.2-rc.1：新增按数据库路径的跨进程 OS 建议锁（Windows `LockFileEx` / POSIX `flock`），会话/备份共享、恢复独占；schema 校验扩展到完整旧版和 V2 表/列并执行外键检查；manifest 文案明确“完整性不等于来源真实性”；版本统一为 2.0.2-rc.1，构建四种候选产物。完整 pytest 216 passed / 1 skipped；安装/升级/卸载、真实 WebView2 创建/校验/恢复通过。候选不等于发布。
-- 能力边界：源码中的桌面版已有应用内备份/恢复入口，Web 模式仅可创建/校验；V2.0.0 和 V2.0.1 历史安装包不含该入口。attachments 仍只保存元数据，没有上传端点和文件持久化流程。
+- 能力边界：源码中的桌面版已有应用内备份/恢复入口，Web 模式仅可创建/校验；V2.0.0 和 V2.0.1 历史安装包不含该入口。attachments 仍没有上传端点或前端管理流程；已有附件按 `stored_name` 存放在 attachments 根目录，并纳入数据库同一次备份/恢复；该增量尚未进入 2.0.2-rc.1 候选包，也尚未执行测试。
 - 真实用户数据：frontend_state 1 行（7 条笔记、4 个标签）；notes 表 0 行；真实库 SHA256 仍为 e16595ccf1da0739d40a840ecb71557918d9d416f6a9b470fc9d36bf27aa8ef4，未执行真实迁移、未修改用户数据。
 - B1 已在独立副本上完成迁移、完整性、幂等、备份恢复演练；B3 已完成真实数据只读盘点、副本迁移、逐字段校验、回滚演练和迁移副本 UI 验收。
 - C1/C1.1 已完成 Provider 抽象、Ollama/OpenAI 兼容适配器、密钥托管、SSRF 与 Host/Origin 边界；C2 已完成 Capability Token、Conversation/Message 契约、流式/停止/重新生成和对话 API；C3 已完成 AI 聊天工作台、人格和 Windows pywebview 桥接。
@@ -71,4 +71,4 @@
 2. 是否接受 B3 已知限制（无独立冲突中心、5MB 配额、多标签页、未做断电/磁盘写满物理测试）。
 3. 是否提供 macOS/Xcode/Apple 签名、Linux、Android 构建环境（阶段 G）。
 4. 是否发布 V2.0.1 补丁 Release；候选构建、完整回归、安装包与 V2.0.0→V2.0.1 升级验证已通过，12-07 已复核远程 c37f883 与 CI 47642847524；但标准 GCM 尚未恢复、代码签名和干净 Windows 虚拟机验收仍未完成，发布仍需明确授权。
-5. 是否接受发布包暂不提供用户可见的备份/恢复入口，以及附件仅元数据、macOS/Linux/Android/iOS 未构建这些已记录的能力缺口。
+5. 是否接受发布包暂不提供用户可见的备份/恢复入口，以及附件仍无上传/管理界面、macOS/Linux/Android/iOS 未构建这些已记录的能力缺口。

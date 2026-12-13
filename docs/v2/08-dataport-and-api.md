@@ -147,7 +147,7 @@ AI 端点由 app/v2/ai/api.py 的子路由承接，前缀仍是 /api/v2/ai。服
 
 ## 6. 未完成 / 后续
 
-- 附件上传、下载、存储、引用计数属于阶段 E。
+- 附件上传、下载、前端附件管理和引用计数属于阶段 E；已有附件文件可按 v2_attachments.stored_name 被备份/恢复处理。
 - Capacitor 原生 SQLite 适配器、真实 Android/iOS 壳属于阶段 G。
 - C1 已完成 AI Provider 配置、密钥托管、模型列表、连接测试和非流式文本聊天。
 - C2 已完成对话数据契约、本机 Capability Token、流式引擎、停止/重新生成和 /ai/conversations/* API；聊天 UI、人格、RAG、语音仍属于 C3 及后续阶段。

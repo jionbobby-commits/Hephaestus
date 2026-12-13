@@ -166,6 +166,7 @@ def prepare_environment(
     assert_safe_database_location(paths.db_path)
     assert_readable_database(paths.db_path)
     os.environ["HEPHAESTUS_DATABASE_URL"] = paths.database_url
+    os.environ["HEPHAESTUS_ATTACHMENT_DIR"] = str(paths.attachments_dir)
     os.environ["HEPHAESTUS_DESKTOP"] = "1"
     ensure_capability_token()
     if import_db is not None:
@@ -178,6 +179,7 @@ def prepare_environment(
             LOGGER.warning("旧数据库自动导入已跳过: %s", exc)
     LOGGER.info("用户数据目录: %s", paths.root)
     LOGGER.info("数据库文件: %s", paths.db_path)
+    LOGGER.info("附件目录: %s", paths.attachments_dir)
     return paths
 
 

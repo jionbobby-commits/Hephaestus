@@ -5,7 +5,8 @@
 - hephaestus.db   用户数据库
 - logs/           运行日志（不含笔记正文）
 - config/         本地配置
-- backups/        迁移前生成的数据库备份
+- backups/        数据库与附件的备份
+- attachments/    附件文件（与数据库记录分离）
 
 Web 开发模式仍然使用 app.database 的默认配置（data/hephaestus.db），
 两者互不影响。
@@ -57,6 +58,10 @@ class AppPaths:
         return self.root / "backups"
 
     @property
+    def attachments_dir(self) -> Path:
+        return self.root / "attachments"
+
+    @property
     def log_file(self) -> Path:
         return self.logs_dir / "hephaestus-desktop.log"
 
@@ -65,7 +70,13 @@ class AppPaths:
         return sqlite_url(self.db_path)
 
     def ensure(self) -> "AppPaths":
-        for directory in (self.root, self.logs_dir, self.config_dir, self.backups_dir):
+        for directory in (
+            self.root,
+            self.logs_dir,
+            self.config_dir,
+            self.backups_dir,
+            self.attachments_dir,
+        ):
             directory.mkdir(parents=True, exist_ok=True)
         return self
 

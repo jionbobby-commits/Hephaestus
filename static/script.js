@@ -1121,6 +1121,16 @@ const BACKUP_ERROR_LABELS = {
   corrupt_database: '数据库损坏',
   database_locked: '数据库正被占用',
   restore_requires_offline: '需要离线恢复',
+  attachment_missing: '附件缺失',
+  attachment_unreadable: '附件无法读取',
+  attachment_path_invalid: '附件路径不安全',
+  attachment_metadata_invalid: '附件记录无效',
+  attachment_size_mismatch: '附件大小不符',
+  attachment_checksum_mismatch: '附件 SHA256 不符',
+  attachment_safety_required: '需要安全副本',
+  attachment_restore_failed: '附件恢复失败',
+  restore_verification_failed: '恢复后校验失败',
+  restore_rollback_failed: '自动回滚失败',
 };
 const backupErrorText = err => {
   const detail = err && err.data && err.data.detail;
@@ -1162,7 +1172,7 @@ const askRestoreWord = name => new Promise(resolve => {
   const finish = value => { if (!done) { done = true; resolve(value); } };
   const modal = UI.modal({
     title: '再次确认恢复',
-    body: '<p>即将用备份 <b>' + esc(name) + '</b> 覆盖当前数据库。此操作不可撤销，恢复前会自动创建安全副本。</p>' +
+    body: '<p>即将用备份 <b>' + esc(name) + '</b> 覆盖当前数据库和附件目录。此操作不可撤销，恢复前会自动为数据库和附件创建安全副本。</p>' +
       '<label class="field">请输入 <b>RESTORE</b> 确认<input id="backupConfirmInput" type="text" autocomplete="off" spellcheck="false"></label>',
     onClose: () => finish(false),
     actions: [
@@ -1200,19 +1210,26 @@ const openBackupManager = async () => {
     const rows = items.length ? items.map(item => {
       const valid = Boolean(item.valid);
       const error = item.error ? (BACKUP_ERROR_LABELS[item.error] || item.error) : '';
-      const badge = valid ? '<span class="backup-badge ok">完整性已校验</span>'
+      const attachments = item.attachments_included
+        ? ' · 含 ' + Number(item.attachment_count || 0) + ' 个附件 · ' + backupSize(item.attachment_size)
+        : ' · 仅数据库（旧备份）';
+      const completeness = item.attachments_included
+        ? (item.attachments_complete ? ' · 附件完整' : ' · 附件不完整')
+        : '';
+      const badge = valid ? '<span class="backup-badge ok">完整性已校验' + esc(completeness) + '</span>'
         : '<span class="backup-badge bad">不可用' + (error ? ' · ' + esc(error) : '') + '</span>';
       const digest = item.sha256 ? '<span class="backup-sha">SHA256 ' + esc(String(item.sha256).slice(0, 12)) + '…</span>' : '';
       const restore = desktop
         ? '<button class="btn" data-bk="restore" data-name="' + esc(item.name) + '"' + (valid ? '' : ' disabled') + '>恢复</button>'
         : '<button class="btn" disabled title="恢复仅在 Windows 桌面版可用">恢复</button>';
       return '<div class="backup-item"><div class="backup-main"><b>' + esc(item.name) + '</b>' +
-        '<span>' + backupTime(item.created_at || item.modified_at) + ' · ' + backupSize(item.size) + '</span>' +
+        '<span>' + backupTime(item.created_at || item.modified_at) + ' · ' + backupSize(item.size) + esc(attachments) + '</span>' +
         '<span class="backup-meta">' + badge + digest + '</span></div>' +
         '<div class="backup-actions"><button class="btn" data-bk="verify" data-name="' + esc(item.name) + '">校验</button>' + restore + '</div></div>';
     }).join('') : '<div class="backup-empty">还没有备份。点击“创建备份”生成第一份。</div>';
-    body.innerHTML = '<div class="backup-toolbar"><div><b>本地数据库备份</b>' +
-      '<p class="backup-hint">备份保存在应用数据目录的 backups 文件夹；恢复会覆盖当前数据库。</p>' +
+    body.innerHTML = '<div class="backup-toolbar"><div><b>本地数据备份（数据库 + 附件）</b>' +
+      '<p class="backup-hint">备份包含当前数据库和被笔记引用的附件，保存在应用数据目录的 backups 文件夹；附件目录中没有数据库记录的文件不会进入备份。旧备份可能只含数据库。</p>' +
+      '<p class="backup-hint">恢复会整体替换当前数据库和 attachments 目录，备份未包含的附件文件不会保留；替换前会为数据库和旧附件目录分别创建安全副本，失败时自动回滚。</p>' +
       '<p class="backup-hint">SHA256 只用于检查文件与 manifest 是否一致，不能证明备份来源可信；请只恢复自己创建的备份。</p>' +
       (desktop ? '' : '<p class="backup-hint">Web 模式可创建和校验备份；恢复仅在 Windows 桌面版可用。</p>') +
       '</div><button class="btn primary" data-bk="create">创建备份</button></div>' +
@@ -1239,9 +1256,13 @@ const openBackupManager = async () => {
         flush(true);
         await Store.waitForIdle();
         const data = await backupRequest('POST', '/api/v2/backup/create');
+        const created = data.backup || {};
+        const contents = created.attachments_included
+          ? '（含 ' + Number(created.attachment_count || 0) + ' 个附件）'
+          : '（仅数据库）';
         UI.toast('备份已创建');
         await refresh();
-        setStatus('已创建备份：' + backupName({ name: data.backup && data.backup.destination }));
+        setStatus('已创建备份：' + backupName({ name: created.destination }) + contents);
       } catch (error) {
         setStatus('创建失败：' + backupErrorText(error), 'error');
       }
@@ -1251,10 +1272,14 @@ const openBackupManager = async () => {
     if (action === 'verify') {
       setStatus('正在校验 ' + name + '…');
       try {
-        await backupRequest('POST', '/api/v2/backup/verify', { name });
-        UI.toast('备份完整性校验通过');
+        const verified = await backupRequest('POST', '/api/v2/backup/verify', { name });
+        const summary = verified.attachments || {};
+        UI.toast('数据库与附件完整性校验通过');
         await refresh();
-        setStatus('完整性校验通过：' + name);
+        setStatus(
+          '完整性校验通过：' + name +
+          (summary.included ? '（含 ' + Number(summary.count || 0) + ' 个附件）' : '（仅数据库，旧备份）')
+        );
       } catch (error) {
         setStatus('校验失败：' + backupErrorText(error), 'error');
       }
@@ -1266,7 +1291,7 @@ const openBackupManager = async () => {
       if (!item || !item.valid) { setStatus('该备份未通过校验，不能恢复。', 'error'); return; }
       const first = await UI.confirmBox(
         '恢复备份',
-        '将用备份 ' + name + ' 覆盖当前数据库。当前数据会先保存为安全副本，但恢复操作本身不可撤销。是否继续？',
+        '将用备份 ' + name + ' 覆盖当前数据库和附件目录。当前数据库和旧附件目录会先分别保存为安全副本，恢复失败时自动回滚；备份未包含的附件文件不会保留，恢复操作本身不可撤销。是否继续？',
         '继续',
         'danger'
       );
@@ -1278,13 +1303,33 @@ const openBackupManager = async () => {
         flush(true);
         await Store.waitForIdle();
         const result = await backupRequest('POST', '/api/v2/backup/restore', { name, confirm: 'RESTORE' });
+        const contentText = result.attachments_included
+          ? '数据库和 ' + Number(result.attachment_count || 0) + ' 个附件'
+          : '数据库（该备份不含附件）';
         UI.toast('恢复成功');
-        setStatus('恢复成功，正在重新加载。安全副本：' + (result.safety_backup || '无'), 'ok');
+        setStatus(
+          '恢复成功（' + contentText + '），正在重新加载。' +
+          '数据库安全副本：' + (result.safety_backup || '无') +
+          (result.attachment_safety ? '；附件安全副本：' + result.attachment_safety : ''),
+          'ok'
+        );
         setTimeout(() => location.reload(), 1200);
       } catch (error) {
         const detail = error.data && error.data.detail;
-        if (detail && detail.rolled_back) {
-          setStatus('恢复失败，已自动回滚到恢复前数据库。' + (detail.safety_backup ? ' 安全副本：' + detail.safety_backup : ''), 'error');
+        if (detail && detail.code === 'restore_rollback_failed') {
+          setStatus(
+            '恢复失败，自动回滚未能全部完成，请勿继续写入，并按文档手工检查安全副本。' +
+            (detail.safety_backup ? ' 数据库安全副本：' + detail.safety_backup : '') +
+            (detail.attachment_safety ? '；附件安全副本：' + detail.attachment_safety : ''),
+            'error'
+          );
+        } else if (detail && detail.rolled_back) {
+          setStatus(
+            '恢复失败，已自动回滚数据库和附件到恢复前状态。' +
+            (detail.safety_backup ? ' 数据库安全副本：' + detail.safety_backup : '') +
+            (detail.attachment_safety ? '；附件安全副本：' + detail.attachment_safety : ''),
+            'error'
+          );
         } else if (detail && detail.code === 'restore_requires_offline') {
           setStatus(backupErrorText(error), 'error');
         } else {
