@@ -114,6 +114,7 @@ def _http_error(exc: BackupError) -> HTTPException:
         "attachment_metadata_invalid",
         "attachment_size_mismatch",
         "attachment_checksum_mismatch",
+        "attachment_manifest_mismatch",
         "attachment_safety_required",
     }:
         code = status.HTTP_422_UNPROCESSABLE_CONTENT

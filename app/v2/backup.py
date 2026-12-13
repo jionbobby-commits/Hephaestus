@@ -531,7 +531,11 @@ def _is_nonnegative_int(value: object) -> bool:
 
 
 def _attachment_records(
-    conn: sqlite3.Connection, tables: tuple[str, ...], attachment_root: Path
+    conn: sqlite3.Connection,
+    tables: tuple[str, ...],
+    attachment_root: Path,
+    *,
+    check_files: bool = True,
 ) -> list[dict[str, Any]]:
     """Read attachment metadata from a database snapshot and verify its files.
 
@@ -588,28 +592,29 @@ def _attachment_records(
                 "attachment_path_invalid",
                 f"附件 {attachment_id} 的路径越界，已拒绝备份。",
             ) from exc
-        if not path.is_file() or path.is_symlink():
-            raise BackupError(
-                "attachment_missing",
-                f"附件文件缺失：{stored_name}。请先恢复该文件或从笔记中移除附件记录。",
-            )
-        try:
-            actual_size = path.stat().st_size
-            actual_sha = sha256_file(path)
-        except OSError as exc:
-            raise BackupError(
-                "attachment_unreadable", f"附件文件无法读取：{stored_name}。"
-            ) from exc
-        if actual_size != size:
-            raise BackupError(
-                "attachment_size_mismatch",
-                f"附件大小与数据库记录不一致：{stored_name}。",
-            )
-        if actual_sha != sha256:
-            raise BackupError(
-                "attachment_checksum_mismatch",
-                f"附件 SHA256 与数据库记录不一致：{stored_name}。",
-            )
+        if check_files:
+            if not path.is_file() or path.is_symlink():
+                raise BackupError(
+                    "attachment_missing",
+                    f"附件文件缺失：{stored_name}。请先恢复该文件或从笔记中移除附件记录。",
+                )
+            try:
+                actual_size = path.stat().st_size
+                actual_sha = sha256_file(path)
+            except OSError as exc:
+                raise BackupError(
+                    "attachment_unreadable", f"附件文件无法读取：{stored_name}。"
+                ) from exc
+            if actual_size != size:
+                raise BackupError(
+                    "attachment_size_mismatch",
+                    f"附件大小与数据库记录不一致：{stored_name}。",
+                )
+            if actual_sha != sha256:
+                raise BackupError(
+                    "attachment_checksum_mismatch",
+                    f"附件 SHA256 与数据库记录不一致：{stored_name}。",
+                )
         records.append(
             {
                 "id": attachment_id,
@@ -779,6 +784,23 @@ def _read_attachment_manifest(
     }
 
 
+def _attachment_signature(
+    files: list[dict[str, Any]],
+) -> list[tuple[str, str, int, str, str, str]]:
+    """Return a deterministic identity for comparing DB rows and manifest rows."""
+    return sorted(
+        (
+            str(item["id"]),
+            str(item["path"]),
+            int(item["size"]),
+            str(item["sha256"]),
+            str(item.get("name", "")),
+            str(item.get("mime", "")),
+        )
+        for item in files
+    )
+
+
 def _verify_attachment_files(root: Path, files: list[dict[str, Any]]) -> int:
     total = 0
     for item in files:
@@ -903,6 +925,24 @@ def _read_manifest(
     if manifest_count is not None and manifest_count != info.note_count:
         raise BackupError("backup_schema_mismatch", "备份笔记数量与 manifest 不一致。")
     attachments = _read_attachment_manifest(backup, payload)
+    if attachments["included"]:
+        conn = _connect(backup, readonly=True)
+        try:
+            db_attachments = _attachment_records(
+                conn,
+                info.tables,
+                _attachments_path(backup),
+                check_files=False,
+            )
+        finally:
+            conn.close()
+        if _attachment_signature(db_attachments) != _attachment_signature(
+            attachments["files"]
+        ):
+            raise BackupError(
+                "attachment_manifest_mismatch",
+                "备份数据库中的附件记录与 manifest 不一致。",
+            )
     return info, payload, attachments
 
 

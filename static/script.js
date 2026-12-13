@@ -1127,6 +1127,7 @@ const BACKUP_ERROR_LABELS = {
   attachment_metadata_invalid: '附件记录无效',
   attachment_size_mismatch: '附件大小不符',
   attachment_checksum_mismatch: '附件 SHA256 不符',
+  attachment_manifest_mismatch: '附件清单与数据库不一致',
   attachment_safety_required: '需要安全副本',
   attachment_restore_failed: '附件恢复失败',
   restore_verification_failed: '恢复后校验失败',
