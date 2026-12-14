@@ -111,6 +111,15 @@
             <input class="title" id="title" placeholder="无标题笔记" maxlength="120" autocomplete="off">
             <div class="note-tags" id="noteTags"></div>
             <div class="content is-empty" id="content" contenteditable="true" spellcheck="false" data-placeholder="开始写点什么…  支持 Markdown：# 标题、- 列表、1. 有序列表、[] 任务、&gt; 引用"></div>
+            <section class="attachments" id="attachments" aria-label="笔记附件">
+              <div class="attachments-head">
+                <div class="attachments-title"><span class="attachments-ico" data-icon="paperclip" data-size="16"></span><span>附件</span><span class="attachments-count" id="attachmentCount"></span></div>
+                <button class="btn attachments-add" id="attachmentAddBtn" type="button"><span data-icon="upload" data-size="15"></span><span>添加附件</span></button>
+              </div>
+              <div class="attachments-status" id="attachmentStatus" role="status" aria-live="polite" hidden></div>
+              <div class="attachments-list" id="attachmentList"></div>
+              <input type="file" id="attachmentInput" hidden multiple>
+            </section>
           </div>
           <footer class="statusbar"><span id="wordCount">0 字</span><span id="saveState">已保存</span></footer>
         </div>

@@ -46,6 +46,9 @@ const Icons = (() => {
     menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
     'arrow-left': '<path d="m12 19-7-7 7-7M19 12H5"/>',
     check: '<path d="M20 6 9 17l-5-5"/>',
+    paperclip: '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
+    music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
+    file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
   };
   const svg = (n, s = 18) => `<svg class="ic" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n] || ''}</svg>`;
   const hydrate = (root = document) => $$('[data-icon]', root).forEach(el => { el.innerHTML = svg(el.dataset.icon, +el.dataset.size || 18); });
@@ -365,6 +368,7 @@ const Store = (() => {
     note.category = remote.category || ''; note.fav = Boolean(remote.fav); note.trashed = Boolean(remote.trashed);
     note.created = remote.created; note.updated = remote.updated;
     note.revision = Number(remote.revision) || 1;
+    note.attachments = Array.isArray(remote.attachments) ? remote.attachments : [];
     if (oldSel === oldId && typeof state !== 'undefined') state.sel = note.id;
     baselineNotes.delete(oldId);
     baselineNotes.set(note.id, descriptor(remote));
@@ -898,7 +902,8 @@ function renderEditor() {
   el.title.value = n.title; el.content.innerHTML = n.html;
   const ro = n.trashed; el.title.disabled = ro; el.content.contentEditable = String(!ro);
   $$('button,select', el.toolbar).forEach(b => { if (b.id !== 'fsBtn') b.disabled = ro; });
-  renderNoteMeta(); updateCounters(); setStatus(ro ? '回收站中的笔记为只读，可恢复后编辑' : Store.label);
+  renderNoteMeta(); updateCounters(); Attachments.render();
+  setStatus(ro ? '回收站中的笔记为只读，可恢复后编辑' : Store.label);
 }
 const select = (id, open = true) => {
   flush(); state.sel = id; renderList(); renderEditor();
@@ -1063,6 +1068,224 @@ const Editor = (() => {
     edited();
   });
   return { exec, toggleFs, edited };
+})();
+
+/* ===================== Note attachments ===================== */
+const Attachments = (() => {
+  const SAFE_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp']);
+  const KIND_LABELS = { image: '图片', audio: '音频', document: '文档', other: '其他' };
+  const busy = new WeakMap();
+  const messages = new WeakMap();
+  const list = $('#attachmentList'), status = $('#attachmentStatus'), count = $('#attachmentCount');
+  const addBtn = $('#attachmentAddBtn'), input = $('#attachmentInput');
+
+  const isV2 = () => Store.adapter === 'v2' && Boolean(Store.port);
+  const safeImage = a => Boolean(a && a.kind === 'image' && SAFE_IMAGE_MIMES.has(String(a.mime || '').toLowerCase()));
+  const fmtSize = n => {
+    const b = Number(n) || 0;
+    if (b >= 1048576) return (b / 1048576).toFixed(b % 1048576 ? 1 : 0) + ' MB';
+    if (b >= 1024) return (b / 1024).toFixed(b % 1024 ? 1 : 0) + ' KB';
+    return b + ' B';
+  };
+  const typeLabel = a => {
+    const kind = KIND_LABELS[a.kind] || '文件';
+    const mime = String(a.mime || '').split(';')[0].trim();
+    return mime && mime !== 'application/octet-stream' ? kind + ' · ' + mime : kind;
+  };
+  const iconName = a => a.kind === 'image' ? 'image' : a.kind === 'audio' ? 'music' : a.kind === 'document' ? 'file-text' : 'file';
+  const errText = e => (e && e.message) ? e.message : '未知错误';
+  const setMessage = (n, text, kind) => { if (text) messages.set(n, { text, kind: kind || 'info' }); else messages.delete(n); };
+  const contentUrl = (n, a) => { try { return Store.port.attachmentContentUrl(n.id, a.id); } catch { return ''; } };
+
+  const renderStatus = n => {
+    const cur = busy.get(n);
+    const msg = cur ? { text: cur.text, kind: 'info' } : (n.trashed ? { text: '回收站中的笔记附件为只读，恢复后可管理。', kind: 'info' } : messages.get(n));
+    if (!msg) { status.hidden = true; status.textContent = ''; status.className = 'attachments-status'; return; }
+    status.hidden = false; status.textContent = msg.text;
+    status.className = 'attachments-status' + (msg.kind ? ' ' + msg.kind : '');
+  };
+
+  const render = () => {
+    const n = noteById(state.sel);
+    if (!n) return;
+    const v2 = isV2();
+    const items = Array.isArray(n.attachments) ? n.attachments : [];
+    const locked = Boolean(busy.get(n));
+    addBtn.disabled = !v2 || n.trashed || locked;
+    addBtn.title = !v2 ? '附件管理需要 V2 数据模式' : n.trashed ? '回收站中的笔记不能添加附件' : locked ? '正在处理附件，请稍候' : '上传附件到当前笔记';
+    count.textContent = items.length ? String(items.length) : '';
+    renderStatus(n);
+    if (!v2) {
+      list.innerHTML = '<div class="attachments-empty">附件管理需要 V2 数据模式，当前为兼容模式。</div>';
+      return;
+    }
+    if (!items.length) {
+      list.innerHTML = `<div class="attachments-empty">${n.trashed ? '没有附件。' : '还没有附件，点击“添加附件”上传文件。'}</div>`;
+      return;
+    }
+    list.innerHTML = items.map(a => {
+      const id = esc(String(a.id || ''));
+      const name = esc(a.original_name || '未命名附件');
+      const size = fmtSize(a.size);
+      const meta = esc(typeLabel(a) + ' · ' + size);
+      const uploadedAt = Date.parse(a.created_at || '');
+      const detail = esc('SHA256: ' + (a.sha256 || '未知') + (Number.isFinite(uploadedAt) ? ' · 上传于 ' + fmtTime(uploadedAt) : ''));
+      const safe = safeImage(a);
+      const thumb = safe
+        ? `<button type="button" class="att-thumb" data-att-action="preview" data-att-id="${id}" title="${n.trashed ? '只读' : '预览图片'}"${n.trashed ? ' disabled' : ''}><img src="${esc(contentUrl(n, a))}" alt="" loading="lazy"></button>`
+        : `<span class="att-ico">${ic(iconName(a), 20)}</span>`;
+      const actions = n.trashed ? '' : `<div class="att-actions">
+        ${safe ? `<button type="button" class="icon-btn" data-att-action="preview" data-att-id="${id}" title="预览图片">${ic('image', 16)}</button>` : ''}
+        <button type="button" class="icon-btn" data-att-action="download" data-att-id="${id}" title="下载">${ic('download', 16)}</button>
+        <button type="button" class="icon-btn danger" data-att-action="delete" data-att-id="${id}" title="移除附件">${ic('trash', 16)}</button>
+      </div>`;
+      return `<article class="att-item" data-att-id="${id}">${thumb}<div class="att-main"><b class="att-name" title="${name}">${name}</b><span class="att-meta" title="${detail}">${meta}</span></div>${actions}</article>`;
+    }).join('');
+  };
+
+  const uploadFiles = async files => {
+    const n = noteById(state.sel);
+    if (!n || n.trashed || !isV2() || busy.get(n) || !files.length) return;
+    busy.set(n, { text: '正在准备上传…' });
+    messages.delete(n);
+    render();
+    let ok = 0, failed = 0, lastError = '';
+    try {
+      flush();
+      await Store.waitForIdle();
+      if (!D.notes.includes(n)) throw new Error('笔记已被删除');
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        if (Store.adapter !== 'v2') throw new Error('当前不是 V2 数据模式');
+        if (n.trashed) throw new Error('回收站中的笔记不能添加附件');
+        busy.set(n, { text: `正在上传 ${i + 1}/${files.length}：${file.name}` });
+        render();
+        try {
+          const created = await Store.port.uploadAttachment(n.id, file);
+          const rest = Array.isArray(n.attachments) ? n.attachments.filter(x => x && x.id !== created.id) : [];
+          n.attachments = [...rest, created];
+          ok++;
+          render();
+        } catch (error) {
+          failed++;
+          lastError = errText(error);
+          UI.toast(`上传失败：${file.name}：${lastError}`);
+        }
+      }
+    } catch (error) {
+      failed = files.length - ok;
+      lastError = errText(error);
+      UI.toast('上传失败：' + lastError);
+    } finally {
+      busy.delete(n);
+      if (ok || failed) {
+        const text = failed ? `${ok} 个上传成功，${failed} 个失败${lastError ? '：' + lastError : ''}` : `已上传 ${ok} 个附件`;
+        setMessage(n, text, failed ? 'error' : 'ok');
+        if (!failed) UI.toast(`已上传 ${ok} 个附件`);
+      }
+      render();
+    }
+  };
+
+  const removeFile = async (n, a) => {
+    if (busy.get(n) || n.trashed) return;
+    const name = a.original_name || '附件';
+    if (!(await UI.confirmBox('移除附件', `确定移除“${name}”吗？如果该附件没有被其他笔记引用，对应文件也会被删除。`, '移除', 'danger'))) return;
+    busy.set(n, { text: `正在移除：${name}` });
+    messages.delete(n);
+    render();
+    try {
+      const result = await Store.port.deleteAttachment(n.id, a.id);
+      n.attachments = (Array.isArray(n.attachments) ? n.attachments : []).filter(x => x && x.id !== a.id);
+      const text = result && result.deleted ? `附件已删除：${name}` : '已从当前笔记移除，附件仍被其他笔记引用。';
+      setMessage(n, text, 'ok');
+      UI.toast(text);
+    } catch (error) {
+      const text = '删除失败：' + errText(error);
+      setMessage(n, text, 'error');
+      UI.toast(text);
+    } finally {
+      busy.delete(n);
+      render();
+    }
+  };
+
+  const downloadFile = async (n, a) => {
+    const name = String(a.original_name || 'attachment');
+    try {
+      const blob = await Store.port.downloadAttachment(n.id, a.id);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = name.replace(/[\\/:*?"<>|]/g, '_');
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setMessage(n, `已下载：${name}`, 'ok');
+      render();
+    } catch (error) {
+      const text = '下载失败：' + errText(error);
+      setMessage(n, text, 'error');
+      render();
+      UI.toast(text);
+    }
+  };
+
+  const preview = (n, a) => {
+    if (!safeImage(a) || !isV2()) return;
+    const box = document.createElement('div');
+    box.className = 'att-preview';
+    const img = document.createElement('img');
+    img.className = 'att-preview-img';
+    img.alt = a.original_name || '图片预览';
+    img.src = contentUrl(n, a);
+    img.addEventListener('error', () => {
+      const p = document.createElement('p');
+      p.className = 'att-preview-error';
+      p.textContent = '图片预览加载失败，请尝试下载附件。';
+      box.replaceChildren(p);
+    });
+    const meta = document.createElement('p');
+    meta.className = 'att-preview-meta';
+    meta.textContent = `${a.original_name || '未命名附件'} · ${typeLabel(a)} · ${fmtSize(a.size)}`;
+    box.append(img, meta);
+    UI.modal({
+      title: '图片预览', body: box,
+      actions: [
+        { label: '关闭' },
+        { label: '下载', kind: 'primary', onClick: () => { downloadFile(n, a); } },
+      ],
+    });
+  };
+
+  addBtn.addEventListener('click', () => {
+    const n = noteById(state.sel);
+    if (!n || !isV2() || n.trashed || busy.get(n)) return;
+    input.click();
+  });
+  input.addEventListener('change', e => {
+    const files = [...e.target.files];
+    e.target.value = '';
+    uploadFiles(files);
+  });
+  list.addEventListener('click', e => {
+    const button = e.target.closest('[data-att-action]');
+    if (!button) return;
+    const n = noteById(state.sel);
+    if (!n || n.trashed) return;
+    const a = (Array.isArray(n.attachments) ? n.attachments : []).find(x => x && String(x.id) === button.dataset.attId);
+    if (!a) return;
+    if (button.dataset.attAction === 'download') downloadFile(n, a);
+    else if (button.dataset.attAction === 'preview') preview(n, a);
+    else if (button.dataset.attAction === 'delete') removeFile(n, a);
+  });
+  list.addEventListener('error', e => {
+    const img = e.target;
+    if (img && img.matches && img.matches('.att-thumb img')) img.closest('.att-thumb')?.classList.add('is-broken');
+  }, true);
+
+  return { render };
 })();
 
 /* ===================== Wiring ===================== */

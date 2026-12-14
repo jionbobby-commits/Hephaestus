@@ -6,15 +6,23 @@ the explicit migration command has been run.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile, status
+from fastapi.responses import FileResponse
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.v2.ai.api import router as ai_router
+from app.v2.attachments import (
+    AttachmentError,
+    delete_attachment as delete_note_attachment,
+    prepare_attachment_content,
+    upload_attachment as upload_note_attachment,
+)
 from app.v2.backup_api import router as backup_router
 from app.v2.contracts import (
     AppSettings,
     AppSettingsPatch,
+    AttachmentDeleteRead,
     AttachmentRead,
     FavoriteRequest,
     NoteCreate,
@@ -174,6 +182,85 @@ def list_attachments(note_id: str, port: SqlAlchemyDataPort = Depends(get_port))
         return port.list_attachments(note_id)
     except NotFoundError as exc:
         raise _not_found(exc) from exc
+    except OperationalError as exc:
+        raise _schema_missing(exc) from exc
+
+
+def _attachment_error(exc: AttachmentError) -> HTTPException:
+    headers = {"Retry-After": "2"} if exc.status_code == 503 else None
+    return HTTPException(status_code=exc.status_code, detail=exc.message, headers=headers)
+
+
+def _request_content_length(request: Request) -> int | None:
+    raw = request.headers.get("content-length")
+    if not raw:
+        return None
+    try:
+        value = int(raw)
+    except ValueError:
+        return None
+    return value if value >= 0 else None
+
+
+@router.post(
+    "/notes/{note_id}/attachments",
+    response_model=AttachmentRead,
+    status_code=status.HTTP_201_CREATED,
+)
+async def upload_attachment_route(
+    note_id: str,
+    request: Request,
+    file: UploadFile | None = File(default=None),
+    session: Session = Depends(get_v2_session),
+):
+    try:
+        return await upload_note_attachment(
+            session,
+            note_id,
+            file,
+            content_length=_request_content_length(request),
+        )
+    except AttachmentError as exc:
+        raise _attachment_error(exc) from exc
+    except OperationalError as exc:
+        raise _schema_missing(exc) from exc
+
+
+@router.get("/notes/{note_id}/attachments/{attachment_id}/content")
+def attachment_content(note_id: str, attachment_id: str, session: Session = Depends(get_v2_session)):
+    try:
+        item = prepare_attachment_content(session, note_id, attachment_id, allow_inline=True)
+    except AttachmentError as exc:
+        raise _attachment_error(exc) from exc
+    except OperationalError as exc:
+        raise _schema_missing(exc) from exc
+    return FileResponse(path=item.path, media_type=item.media_type, headers=item.headers)
+
+
+@router.get("/notes/{note_id}/attachments/{attachment_id}/download")
+def download_attachment(note_id: str, attachment_id: str, session: Session = Depends(get_v2_session)):
+    try:
+        item = prepare_attachment_content(session, note_id, attachment_id, allow_inline=False)
+    except AttachmentError as exc:
+        raise _attachment_error(exc) from exc
+    except OperationalError as exc:
+        raise _schema_missing(exc) from exc
+    return FileResponse(path=item.path, media_type=item.media_type, headers=item.headers)
+
+
+@router.delete(
+    "/notes/{note_id}/attachments/{attachment_id}",
+    response_model=AttachmentDeleteRead,
+)
+def delete_attachment_route(
+    note_id: str,
+    attachment_id: str,
+    session: Session = Depends(get_v2_session),
+):
+    try:
+        return delete_note_attachment(session, note_id, attachment_id)
+    except AttachmentError as exc:
+        raise _attachment_error(exc) from exc
     except OperationalError as exc:
         raise _schema_missing(exc) from exc
 

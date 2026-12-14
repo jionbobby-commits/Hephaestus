@@ -1,6 +1,6 @@
 # DataPort 与 /api/v2（B1.3 / B1.4 / B2）
 
-状态：Python 与 TypeScript DataPort 已实现；/api/v2 已注册；B2 已完成前端 DataPort 接入、四态检测与安全回退；旧 /api/state 和 /notes 未修改。
+状态：Python 与 TypeScript DataPort 已实现；/api/v2 已注册；B2 已完成前端 DataPort 接入、四态检测与安全回退；旧 /api/state 和 /notes 未修改。2026-12-14 Phase E 源码新增附件上传/预览/下载/删除 API 与前端 DataPort 附件方法（仅 V2 模式）；尚未运行本轮自动化/回归/安装包测试，也未进入 2.0.2-rc.1 候选包。TypeScript 移动端 DataPort 只保留 listAttachments。
 
 ## 1. 分层
 
@@ -28,6 +28,13 @@ UI / API 路由
 - restore_note(note_id)
 - delete_note(note_id, permanent=False)
 - list_attachments(note_id)
+
+附件管理（Phase E 源码，2026-12-14）：由 app/v2/attachments.py 提供，不新增 SqlAlchemyDataPort 方法：
+
+- upload_attachment(session, note_id, upload, ...) -> AttachmentRead：multipart 流式写入附件根目录，校验 20 MiB 默认上限（HEPHAESTUS_ATTACHMENT_MAX_BYTES 可调）、文件名、魔数类型、大小和 SHA256；事务写 v2_attachments 与 v2_note_attachments，失败清理临时/已发布文件。
+- prepare_attachment_content(session, note_id, attachment_id, allow_inline) -> AttachmentFile：校验笔记-附件关联、stored_name 路径、实际文件大小和 SHA256；仅安全栅格图片可内联，其余强制附件下载。
+- delete_attachment(session, note_id, attachment_id) -> AttachmentDeleteRead：优先解除当前关联；仅当无其他关联时隔离文件后删除元数据与文件，失败回滚。
+- 配套纯 ASGI 中间件 app/v2/attachment_middleware.py 在 multipart 解析前限制上传请求体（默认 20 MiB + 64 KiB multipart 余量），超限返回 413。
 
 标签：
 
@@ -60,7 +67,7 @@ UI / API 路由
 
 文件：mobile/src/dataport.ts。构造：new SqliteDataPort(client: SqliteClient)。
 
-方法与 Python 对齐：listNotes、getNote、createNote、updateNote、setFavorite、trash、restore、deleteNote(permanent)、listTags、createTag、updateTag、deleteTag、getSettings、updateSettings、listAiProviders、createAiProvider、deleteAiProvider、listAttachments。
+方法与 Python 对齐：listNotes、getNote、createNote、updateNote、setFavorite、trash、restore、deleteNote(permanent)、listTags、createTag、updateTag、deleteTag、getSettings、updateSettings、listAiProviders、createAiProvider、deleteAiProvider、listAttachments。Phase E 的附件上传、下载、预览 URL 和删除仅在 Web 前端 static/dataport.js 的 V2 适配器中实现，移动端 TypeScript DataPort 本轮未同步这些方法。
 
 实现细节：
 
@@ -86,7 +93,11 @@ UI / API 路由
 | DELETE | /notes/{id} | 默认软删除；permanent=true 永久删除，204 |
 | PATCH | /notes/{id}/favorite | 收藏/取消收藏 |
 | POST | /notes/{id}/restore | 从回收站恢复 |
-| GET | /notes/{id}/attachments | 附件元数据列表 |
+| GET | /notes/{id}/attachments | 附件元数据列表（V2） |
+| POST | /notes/{id}/attachments | multipart（字段 file）上传，201 返回 AttachmentRead；默认单文件 20 MiB；笔记不存在 404，回收站 409，超限 413 |
+| GET | /notes/{id}/attachments/{attachment_id}/content | 校验关联/文件大小/SHA256 后返回内容；仅 PNG/JPEG/GIF/WebP/BMP 内联，其余强制 attachment；失败 404/409 |
+| GET | /notes/{id}/attachments/{attachment_id}/download | 同样校验后始终以 Content-Disposition: attachment 下载；中文文件名使用 RFC 5987 |
+| DELETE | /notes/{id}/attachments/{attachment_id} | 解除当前笔记关联；仍有其他引用时只解除，否则删除文件与元数据；返回 AttachmentDeleteRead {id, detached, deleted, remaining_links} |
 | GET/POST | /tags | 标签列表/创建 |
 | PATCH/DELETE | /tags/{id} | 更新/删除标签 |
 | GET/PATCH | /settings | 设置读取/局部更新 |
@@ -127,7 +138,7 @@ AI 端点由 app/v2/ai/api.py 的子路由承接，前缀仍是 /api/v2/ai。服
 
 ### 4.1 前端如何选择接口
 
-前端唯一网络层是 static/dataport.js，Store 只通过它读写：
+前端唯一网络层是 static/dataport.js，Store 只通过它读写。Phase E 附件管理仅在 v2_ready 模式可用，legacy/migration_pending/migration_failed 回退 /api/state 且编辑区附件区显示不可用提示：
 
 | 状态 | 数据接口 | 说明 |
 |---|---|---|
@@ -137,8 +148,11 @@ AI 端点由 app/v2/ai/api.py 的子路由承接，前缀仍是 /api/v2/ai。服
 | v2_ready | /api/v2/* | 完整 v2 表 + 迁移标记 |
 
 只有状态接口返回 404/405 才视为旧服务端并回退 /api/state。网络错误、超时、5xx 或未知响应会停止写入并提示，避免把已迁移的库重新写回旧快照；此时编辑写入 localStorage 恢复日志，下一次成功初始化后合并。详见 [12-frontend-dataport.md](12-frontend-dataport.md)。
+- Phase E 前端 DataPort 方法：listAttachments(noteId)、uploadAttachment(noteId, file)（multipart/form-data，字段 file，不设置 JSON Content-Type）、deleteAttachment(noteId, attachmentId)、downloadAttachment(noteId, attachmentId)（返回 Blob）、attachmentContentUrl(noteId, attachmentId)（仅供安全图片预览的 /content 地址）。上传/下载不走 JSON body 封装，但保留同源、AI Capability 头解析和既有错误结构；附件删除/上传不修改笔记 revision。
 
 ## 5. 契约测试
+
+以下为既有记录；2026-12-14 Phase E 源码本轮未运行任何 pytest、专项、回归或安装包测试，未新增或更新附件测试。
 
 - Python：tests/test_v2_dataport.py 6 项、test_v2_api.py 3 项、test_v2_contract_fixture.py 1 项、test_v2_status.py 5 项、test_v2_ui.py 5 项（真实 WebView2，含初始化失败恢复）。
 - 前端 DataPort：tests/frontend/dataport.test.cjs 8 项（Node 内置测试，无 npm 依赖）。
@@ -147,9 +161,9 @@ AI 端点由 app/v2/ai/api.py 的子路由承接，前缀仍是 /api/v2/ai。服
 
 ## 6. 未完成 / 后续
 
-- 附件上传、下载、前端附件管理和引用计数属于阶段 E；已有附件文件可按 v2_attachments.stored_name 被备份/恢复处理。
+- Phase E 源码已实现附件上传、列表、安全图片预览、下载、按引用计数删除及前端编辑区管理，并接入 DataPort。该增量未运行本轮测试、未进入 2.0.2-rc.1 候选包；移动端 DataPort 未增加相应写方法，永久删除笔记不自动清理未引用附件，也没有后台孤立清理任务。已有附件文件仍按 v2_attachments.stored_name 被备份/恢复处理。
 - Capacitor 原生 SQLite 适配器、真实 Android/iOS 壳属于阶段 G。
 - C1 已完成 AI Provider 配置、密钥托管、模型列表、连接测试和非流式文本聊天。
 - C2 已完成对话数据契约、本机 Capability Token、流式引擎、停止/重新生成和 /ai/conversations/* API；聊天 UI、人格、RAG、语音仍属于 C3 及后续阶段。
 - 前端已接入 /api/v2（B2）；真实用户库仍未迁移，因此当前真实运行仍走 /api/state。C2 AI 端点未接入现有界面。
-- 真实库迁移、冲突中心、附件与移动端壳分别属于后续阶段，需单独授权。
+- 真实库迁移、冲突中心、移动端附件壳与后续阶段分别需要单独授权；附件管理 Phase E 源码尚未发布或验证。

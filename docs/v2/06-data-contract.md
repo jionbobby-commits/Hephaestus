@@ -66,7 +66,7 @@
 | kind | image/audio/document/other | 展示分类 |
 | created_at | ISO UTC | 上传时间 |
 
-笔记与附件为多对多：v2_note_attachments(note_id, attachment_id)。附件元数据独立存在，同一附件可被多篇笔记引用；删除一篇笔记只删除关联，不删除附件。附件二进制存放在数据库旁的 attachments 根目录，由 `stored_name` 指向；备份/恢复会校验并复制这些文件。上传端点、下载 API 和前端附件管理仍属于阶段 E，B1 只定义元数据、关联和级联。
+笔记与附件为多对多：v2_note_attachments(note_id, attachment_id)。附件元数据独立存在，同一附件可被多篇笔记引用；删除一篇笔记只删除关联，不删除附件。附件二进制存放在数据库旁的 attachments 根目录，由 `stored_name` 指向；备份/恢复会校验并复制这些文件。Phase E 源码（2026-12-14）已增加上传、列表、安全图片预览、下载和按引用计数删除 API：元数据由服务端注入（id 为 uuid4().hex，stored_name 为服务端生成的 UUID+白名单扩展名，mime/kind 按魔数判定，size 和 sha256 由服务端计算），客户端不能指定这些字段。删除 API 返回 AttachmentDeleteRead：id、detached、deleted、remaining_links（>=0）；仍有其他笔记引用时只解除当前关联，仅最后一条关联才删除文件与行。当前永久删除笔记仍不会自动清理未引用附件。契约的 AttachmentRead 结构不变；这些增量尚未运行本轮自动化测试，也未进入任何候选包。
 
 ### AppSettings
 
@@ -118,7 +118,7 @@ Message：id、conversation_id、role（user/assistant/system）、content、sta
 - POST /api/v2/notes/{id}/restore：is_trashed=false，trashed_at=null。
 - DELETE /api/v2/notes/{id}?permanent=true：删除笔记行和 v2_note_tags/v2_note_attachments 关联；附件元数据保留，避免误删共享附件。
 - 删除标签：删除 v2_tags 行和关联；笔记保留。
-- 附件二进制清理必须由阶段 E 的引用计数任务处理，不能在删除笔记时直接删文件。
+- 删除单篇笔记时仍不能直接删附件文件；通过附件删除 API 解除关联时按引用计数决定是否删除文件。当前 Phase E 只实现了单条关联删除的引用计数清理，永久删除笔记不会自动清理未引用附件，也没有后台孤立清理任务。
 
 ## 4. JSON 序列化样例
 
@@ -171,7 +171,7 @@ Message：id、conversation_id、role（user/assistant/system）、content、sta
 | tags[].id/name/color | Tag | 原样；缺失时间用迁移时间 |
 | ui.theme/layout/sort | AppSettings | 原样；非法值由 Pydantic 拒绝 |
 
-旧笔记中的 data:image 仍保留在 content_html 中；B1 的 data_url_count 会统计，但不会自动拆成 Attachment。附件拆分属于阶段 E。
+旧笔记中的 data:image 仍保留在 content_html 中；B1 的 data_url_count 会统计，但不会自动拆成 Attachment。Phase E 的新增附件来自用户上传的独立文件，不把正文内嵌 data URL 自动迁移为附件；附件拆分仍不属于当前实现。
 
 ## 7. 兼容性约束
 

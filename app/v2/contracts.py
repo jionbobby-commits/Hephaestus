@@ -113,6 +113,14 @@ class AttachmentRead(BaseModel):
     created_at: IsoUtc
 
 
+class AttachmentDeleteRead(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: NoteId
+    detached: bool
+    deleted: bool
+    remaining_links: int = Field(ge=0)
+
+
 class NoteCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     title: str = Field(min_length=1, max_length=120)

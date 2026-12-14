@@ -20,6 +20,7 @@ from app.v2.ai.capability import ensure_capability_token
 from app.v2.ai.middleware import AISecurityMiddleware
 from app.v2.ai.validation import validation_exception_handler
 from app.v2.api import router as v2_router
+from app.v2.attachment_middleware import AttachmentUploadLimitMiddleware
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
@@ -141,6 +142,9 @@ async def ai_http_exception_handler(request, exc: StarletteHTTPException):
         },
         headers=getattr(exc, "headers", None),
     )
+# Cap multipart attachment uploads before Starlette parses them. Added before
+# the AI boundary so the AI guard still runs inside the shared security headers.
+app.add_middleware(AttachmentUploadLimitMiddleware)
 # Local-only boundary for AI routes: Host/Origin validation and a body cap.
 app.add_middleware(AISecurityMiddleware)
 # Strict CSP and browser hardening for every response. Added last so it wraps

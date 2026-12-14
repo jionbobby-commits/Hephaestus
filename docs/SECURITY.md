@@ -68,12 +68,28 @@ font-src 'self' data:; connect-src 'self'; worker-src 'none'
 - 备份文件和数据库一样是本机明文文件，依赖 Windows 用户目录权限保护；需要更强保护时请使用 BitLocker 或加密容器。
 - 卸载程序默认保留数据库、附件和日志；删除 `%LOCALAPPDATA%\Hephaestus` 前请先备份。
 
+## 附件存储与访问（Phase E 源码）
+
+以下控制适用于 2026-12-14 合入 main 的 V2 附件管理源码，尚未进入 2.0.2-rc.1 候选包。
+
+- **上传入口**：仅 `POST /api/v2/notes/{note_id}/attachments` 接收 multipart（字段名 `file`）。必须先确认目标笔记存在且不在回收站；回收站笔记返回 409。笔记不存在返回 404。旧版兼容模式不提供附件管理。
+- **请求体上限**：默认单文件上限 20 MiB（`HEPHAESTUS_ATTACHMENT_MAX_BYTES` 可调），multipart 额外留 64 KiB 边界/头部余量。纯 ASGI 中间件在 Starlette 解析 multipart 之前检查 `Content-Length` 并限制实际累计请求体大小，超限返回 413，避免无界缓冲或临时文件落盘。服务层在读取文件流时再次计数，防止绕过中间件或伪造大小。
+- **文件名与存储路径**：展示用 `original_name` 仅来自用户文件名，做 Unicode NFC 规范化并拒绝空名、`.`/`..`、超过 255 字符、控制字符、斜杠、反斜杠、冒号、末尾点/空格和 Windows 保留设备名（CON、PRN、AUX、NUL、COM1-9、LPT1-9）。实际 `stored_name` 由服务端生成（UUID4 + 按魔数判定的白名单扩展名），用户文件名从不参与文件路径。写入和读取复用 `attachment_store.py`：拒绝绝对路径、盘符、UNC、`..`、NUL/ADS、符号链接根目录或组件以及解析后越出附件根目录的路径。
+- **类型判定与内容安全**：服务端只按文件头魔数判断 MIME/kind，不信任客户端 `Content-Type`；无法确认的内容保存为 `application/octet-stream`。文本嗅探得到的内容（包括 HTML、SVG、JavaScript 源码）统一按 `text/plain` 归类保存，不会作为 HTML/SVG 内联执行。可内联的仅有 PNG、JPEG、GIF、WebP、BMP；其余所有类型，包括 PDF、音频、OOXML 文档、HTML、SVG 和未知二进制，一律使用 `Content-Disposition: attachment`。
+- **写入一致性**：上传先写到附件根目录内随机 `.upload-*.tmp`，边读边累计大小与 SHA256，超限即中止；完成后 `fsync` 并原子改名，再在同一事务写入 `v2_attachments` 与 `v2_note_attachments`。数据库写入失败会回滚并删除已发布文件；临时文件始终清理，且清理新文件前确认它是本次发布的文件，避免 UUID 碰撞时误删已有附件。
+- **读取校验**：列表/预览/下载/删除都先验证笔记与附件的关联；附件不属于该笔记、笔记不存在或附件不存在统一返回 404，不通过 URL 暴露其他笔记或任意本地路径。预览与下载前重新解析 `stored_name`，确认实际文件存在、大小等于数据库记录且 SHA256 一致，否则返回 409，不发送可能被替换的文件内容。
+- **响应头**：附件内容响应设置白名单 MIME、`Content-Disposition`（中文文件名同时提供 ASCII 回退与 RFC 5987 `filename*=UTF-8''...`）、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: default-src 'none'; sandbox`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`、`Cache-Control: private, no-store` 和 `Cross-Origin-Resource-Policy: same-origin`。内联图片预览也带沙箱 CSP，不加载脚本或子资源。
+- **删除与引用计数**：`DELETE /api/v2/notes/{note_id}/attachments/{attachment_id}` 只对当前笔记的关联生效。若同一附件仍被其他笔记关联，仅解除当前关联并保留元数据和文件；仅当当前关联是最后一条时才删除文件与记录。文件与数据库一致性的处理：先将文件原子改名为同目录隔离名 `.stored.deleting-<uuid>.tmp`，再提交数据库删除；提交失败会回滚并尝试把文件改回原名，若恢复也失败则返回错误并保留隔离文件，数据库记录仍在。提交成功后删除隔离文件；若最后删除隔离文件失败，只会留下未登记的隔离文件并记录警告，不会出现数据库指向已删除文件或文件仍被仍在使用的记录引用。
+- **与备份/恢复的关系**：备份按数据库中所有 `v2_attachments` 记录复制附件并校验路径/大小/SHA256；因此数据库中存在但文件缺失或哈希不符的附件（包括无笔记引用的孤立记录）会使备份明确失败。恢复会整体替换附件根目录，并在替换前校验备份中的全部附件。附件响应与备份逻辑不共享任何可写 URL 或下载缓存。
+- **已知边界**：传统笔记与 V2 附件接口都没有进程级认证，安全性依赖仅监听本机回环地址和单用户工作区；本机其他进程仍可直接读写数据库或附件目录。删除笔记（包括永久删除）仍只删除 `v2_note_attachments` 关联，不自动清理未引用附件，避免误删共享列表。当前没有附件孤立记录/文件的自动回收任务，也没有将附件内容发送给 AI。上传期间及进程崩溃后的临时文件清理只覆盖正常结束路径，未实现断电恢复日志。
+
 ## 已知限制
 
 - 传统笔记 API 没有认证；任何能访问本机端口的进程都可以读写笔记。
 - 没有多用户、权限、审计日志或远程访问控制。
 - CSP 仍允许内联样式和 HTTPS 图片，不能防御恶意样式或远程图片追踪。
 - 没有代码签名；Windows SmartScreen 可能提示未知发布者，请核对 Release 的 SHA256。
+- Phase E 附件管理仅完成源码和静态检查，尚未运行自动化/回归/安装包测试，也未进入 V2.0.2-rc.1 候选包；不要把该源码状态当作已验证发布能力。
 - 未在干净 Windows 虚拟机、真实缺少 WebView2 的机器或断网/磁盘写满的物理机上完成全部验收；相关限制在阶段报告中如实记录。
 
 ## 2026-12-03 复核

@@ -42,6 +42,7 @@ Hephaestus（赫淮斯托斯）是一个使用 Python、FastAPI、SQLite 和 pyw
 - **可验证的构建**：提供 Inno Setup 安装包、便携版 ZIP、单文件 EXE 和 SHA256 校验值。
 - **安全加固**：应用页面使用严格 CSP（禁止内联脚本和 eval）、同源连接和浏览器安全响应头；AI Markdown 只允许 http/https/mailto/页内锚点链接。
 - **可恢复的数据**：桌面版内置「备份与恢复」入口，使用 SQLite 在线备份 API 生成带 manifest 的快照，并在同一次逻辑备份中复制 `v2_attachments` 登记的附件文件；恢复前分别为数据库和附件目录创建并校验安全副本，替换后校验失败会自动回滚。Web 模式只允许创建和校验，恢复必须使用桌面版或开发者 CLI。
+- **附件管理（V2 数据模式源码）**：编辑区支持添加、列表、安全图片预览、下载和带确认的移除附件；文件按生成的 UUID 存储并计算 SHA256，下载前验证大小和哈希。单文件默认上限 20 MiB；该能力尚未进入 2.0.2-rc.1 候选包，也未执行测试。
 
 ## 下载 Windows 桌面版
 
@@ -108,6 +109,7 @@ Hephaestus-Setup-2.0.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="D
 | 分类与标签 | 分类筛选、标签管理、标签颜色 |
 | 收藏与回收站 | 收藏筛选、/notes/favorites、软删除与恢复 |
 | 导入导出 | Markdown / TXT 导入，笔记导出 |
+| 附件管理（V2 开发） | 编辑区添加、列出、下载、移除附件；仅安全位图图片可内联预览，其他格式一律作为下载；源码功能，未进入 RC 包、未测试 |
 | 界面状态 | 深色/浅色主题、布局和排序等前端状态持久化到 SQLite |
 | 桌面封装 | 独立窗口、自动端口、健康检查、优雅关停、单实例、WebView2 检测 |
 | AI 工作区 | 会话管理、Markdown、代码高亮、SSE 流式输出、停止/重新生成、Provider 与模型选择（Windows 桌面端已完成 C3 验收） |
@@ -225,6 +227,22 @@ python -m app.v2.backup restore "$env:LOCALAPPDATA\Hephaestus\backups\hephaestus
 
 **从 Web 版迁移到桌面版**：退出两个程序，把 `data/hephaestus.db` 复制为桌面数据库，并把 `data/attachments\` 复制到桌面数据目录的 `attachments\`；`--import-db` 只导入数据库，附件需单独复制。操作前请备份。
 
+## 附件管理（V2 数据模式源码）
+
+附件管理只在 V2 数据模式下启用；旧版兼容模式仍可正常编辑笔记，但编辑区会提示附件管理需要 V2 数据模式。
+
+- **编辑区入口**：笔记正文下方提供「添加附件」（支持一次选择多个文件）、附件列表、文件名/类型/大小、图片缩略图、预览、下载和移除按钮。移除前会二次确认；上传和删除失败时显示中文错误提示。
+- **存储规则**：文件保存在数据库旁的 `attachments\` 根目录（可用 `HEPHAESTUS_ATTACHMENT_DIR` 覆盖）。实际存储名由服务端生成（UUID + 按魔数判定的扩展名），不采用用户文件名；用户文件名仅作为元数据展示。上传先写同目录临时文件、分块计数并计算 SHA256、`fsync` 后原子改名，再在同一数据库事务中写入 `v2_attachments` 和 `v2_note_attachments`；任一步失败都会回滚记录并清理临时/新发布文件。
+- **大小与类型限制**：单文件默认上限 20 MiB，可用 `HEPHAESTUS_ATTACHMENT_MAX_BYTES` 调整；超过限制返回 413。multipart 上传在 Starlette 解析前先由中间件限制整个请求体大小。服务端按文件头而不是客户端 MIME 判断类型；可内联预览的仅限 PNG、JPEG、GIF、WebP、BMP，其余格式（包括 PDF、音频、文档、HTML、SVG、脚本和未知二进制）一律通过下载接口返回 `Content-Disposition: attachment`。文本类内容统一按 `text/plain` 保存，HTML/SVG/JS 不会作为活动内容执行。
+- **接口**（前缀 `/api/v2`）：
+  - `POST /notes/{note_id}/attachments`：multipart 字段 `file` 上传，返回附件元数据，201；回收站中的笔记拒绝上传（409）。
+  - `GET /notes/{note_id}/attachments`：列出该笔记的附件元数据。
+  - `GET /notes/{note_id}/attachments/{attachment_id}/content`：仅对安全位图图片内联预览；其他类型仍按附件下载。
+  - `GET /notes/{note_id}/attachments/{attachment_id}/download`：强制附件下载，支持 UTF-8 中文文件名（`filename*`）。
+  - `DELETE /notes/{note_id}/attachments/{attachment_id}`：解除当前笔记关联；只有不存在其他有效关联时才删除元数据和文件，返回 `detached`、`deleted`、`remaining_links`。
+- **一致性校验与安全边界**：读取/下载/删除前核实笔记存在且附件与当前笔记存在关联（不存在的附件或不匹配的笔记一律 404），规范 `stored_name` 并拒绝路径穿越、符号链接和附件根目录外路径；读取前核对文件大小与 SHA256。附件响应附 `nosniff`、严格 `Content-Security-Policy`、`X-Frame-Options: DENY`、`no-store` 等头。删除时先按唯一关联检查，将文件改名为同目录隔离名，数据库提交成功后再删除隔离文件；提交失败会恢复文件名。
+- **边界与限制**：删除笔记（包括永久删除）仍只删除笔记关联，不自动清理没有任何引用的附件元数据/文件，避免误删共享附件；附件元数据/文件孤儿清理、附件送入 AI、移动端附件管理均未包含在本阶段。备份仍校验并复制所有已登记附件，因此孤立的缺失附件记录可能导致备份失败。该功能是本轮新增源码，**尚未运行 pytest/专项/回归/安装包测试，未进入 2.0.2-rc.1 候选包，未发布 Release**。
+
 ## 开发环境与本地运行
 
 要求：Python 3.10+（本机验证使用 3.15.2），Windows 10/11；Web 版不需要 Node.js。
@@ -290,7 +308,7 @@ npx tsc --noEmit
 - tests/test_v2_ai_chat.py：锁生命周期、客户端断线、停止后重发、生成中删除会话、Provider 坏响应、1200 段长流式输出完整性。
 - tests/test_windows_stability.py：真实 headless 子进程反复启停、损坏/锁定数据库、数据目录不可用、端口释放和启动失败 JSON。
 
-V2.0.2-rc.1 回归（2026-12-11）：候选包构建前的 pytest 为 **213 passed、4 skipped**；四种候选产物构建完成后，完整 pytest 为 **216 passed、1 skipped**，1 个既有 Starlette 弃用警告，耗时 251.31s。跳过项是非 Windows DPAPI 分支；没有删除或跳过测试来制造通过。2026-12-13 的附件备份/恢复源码增量没有在本轮运行 pytest，也没有加入上述统计，测试留待后续阶段集中执行。Node 前端 15 项、移动端契约 6 项、TypeScript 与 compileall 均通过；安装/升级/卸载、四种候选包和真实 WebView2 备份恢复结果见 [2026-12-11 RC 验证报告](docs/reports/2026-12-11-v2.0.2-rc-validation-report.md)。
+V2.0.2-rc.1 回归（2026-12-11）：候选包构建前的 pytest 为 **213 passed、4 skipped**；四种候选产物构建完成后，完整 pytest 为 **216 passed、1 skipped**，1 个既有 Starlette 弃用警告，耗时 251.31s。跳过项是非 Windows DPAPI 分支；没有删除或跳过测试来制造通过。2026-12-13 的附件备份/恢复源码增量和 2026-12-14 的 Phase E 附件管理源码均没有在本轮运行 pytest，也没有加入上述统计，测试留待后续阶段集中执行。Node 前端 15 项、移动端契约 6 项、TypeScript 与 compileall 均通过；安装/升级/卸载、四种候选包和真实 WebView2 备份恢复结果见 [2026-12-11 RC 验证报告](docs/reports/2026-12-11-v2.0.2-rc-validation-report.md)。
 
 V2.0.1 发布候选的历史本机结果为 pytest 195 passed / 1 skipped，候选包位于 `dist/release-candidate/v2.0.1/`；保留该记录仅用于追溯，不代表当前版本。
 
@@ -312,7 +330,7 @@ app/
   security_headers.py # CSP 与浏览器安全响应头
   routers/           # notes.py、state.py
   services/          # notes.py 业务逻辑
-  v2/                # V2 数据层、AI、迁移、bootstrap、backup.py、backup_api.py
+  v2/                # V2 数据层、AI、迁移、bootstrap、backup.py、backup_api.py、附件服务与中间件
 static/
   index.html         # 页面结构
   style.css          # 深色/浅色主题、固定外壳与内部滚动
@@ -370,6 +388,7 @@ tools/
 
 ## 版本更新记录
 
+- **V2.0.2 开发中（Phase E 附件管理源码，2026-12-14）**：新增附件上传、列表、安全图片预览、下载和引用计数删除 API，以及 V2 编辑区附件管理 UI；复用 `attachment_store.py` 与备份一致性规则，新增上传请求体上限中间件。本轮仅做源码与静态检查，未运行功能/回归/安装包测试，未重建候选包或发布 Release。
 - **V2.0.2-rc.1（RC 候选，未发布，2026-12-11）**：在 V2.0.2 备份/恢复加固上增加跨进程数据库锁（Windows `LockFileEx` / POSIX `flock`）、完整旧版与 V2 schema 校验、`PRAGMA foreign_key_check`、manifest 完整性/来源真实性边界说明，以及桌面和 CLI 恢复保护。版本元数据统一为 2.0.2-rc.1；四种候选产物构建于 `dist/release-candidate/v2.0.2-rc.1/`，不覆盖历史资产、不创建 Release。验证结果见 [2026-12-11 RC 报告](docs/reports/2026-12-11-v2.0.2-rc-validation-report.md)。
 - **V2.0.2（未发布，源码已合入 main）**：备份/恢复安全加固；manifest 校验、SQLite 在线安全副本、进程内读写闸门、恢复后自动校验与失败回滚、WAL/SHM 处理、桌面端「备份与恢复」入口。专项 26 项、相关回归 43 项通过；完整 pytest 结果见 [实施报告](docs/reports/2026-12-10-v2.0.2-backup-restore-hardening.md)。未创建 Release；后续 V2.0.2-rc.1 已重建候选包，V2.0.0 资产不变。
 - **V2.0.1（发布候选，未正式发布）**：版本号升级至 2.0.1；会话锁引用计数与回收、应用 CSP/安全响应头、AI 流式断线与生成中删除会话修复、SQLite 备份/校验/恢复模块、数据库 503 错误边界、桌面启动预检、Windows 稳定性与性能基线测试。2026-12-04 基于 main 45e4acb 重建 onedir、onefile、安装包和 portable；完整回归 pytest 195 passed / 1 skipped、打包 AI 28/28、真实 WebView2 UI 22/22、安装包 3 项通过；对应 GitHub Actions 47101496456 成功；后续文档提交已同步，当前远程 main 31d57f9，对应运行 47344011036 成功；真实用户库未改动。尚未创建 GitHub Release，V2.0.0 Release 资产保持不变；干净 Windows 虚拟机验收和代码签名仍待完成。详见[最终验证报告](docs/reports/2026-12-04-v2.0.1-final-validation-report.md)。

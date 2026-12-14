@@ -160,7 +160,8 @@
       const timer = controller && timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null;
       let response;
       const requestHeaders = {};
-      if (options.body != null) requestHeaders['Content-Type'] = 'application/json';
+      const isFormData = options.formData === true;
+      if (options.body != null && !isFormData) requestHeaders['Content-Type'] = 'application/json';
       if (path.indexOf(AI_PREFIX) === 0) {
         const capability = await resolveCapability();
         if (capability) requestHeaders['X-Hephaestus-Capability'] = capability;
@@ -170,7 +171,7 @@
         response = await fetchImpl(base + path, {
           method: options.method || 'GET',
           headers: Object.keys(requestHeaders).length ? requestHeaders : undefined,
-          body: options.body == null ? undefined : JSON.stringify(options.body),
+          body: options.body == null ? undefined : (isFormData ? options.body : JSON.stringify(options.body)),
           signal: controller ? controller.signal : undefined,
           keepalive: Boolean(options.keepalive),
           credentials: 'same-origin',
@@ -240,6 +241,60 @@
         throw new DataPortError(message, { status: response.status, details: payload });
       }
       return response;
+    };
+
+    request.blob = async function blob(path, options = {}) {
+      if (typeof fetchImpl !== 'function') {
+        throw new DataPortError('当前环境缺少 fetch，无法连接本地服务', { code: 'no_fetch' });
+      }
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timeoutMs = options.timeoutMs == null ? 120000 : options.timeoutMs;
+      const timer = controller && timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null;
+      const requestHeaders = {};
+      if (path.indexOf(AI_PREFIX) === 0) {
+        const capability = await resolveCapability();
+        if (capability) requestHeaders['X-Hephaestus-Capability'] = capability;
+        requestHeaders['X-Hephaestus-Platform'] = clientPlatform;
+      }
+      try {
+        let response;
+        try {
+          response = await fetchImpl(base + path, {
+            method: options.method || 'GET',
+            headers: Object.keys(requestHeaders).length ? requestHeaders : undefined,
+            signal: controller ? controller.signal : undefined,
+            credentials: 'same-origin',
+            cache: 'no-store',
+          });
+        } catch (error) {
+          throw new DataPortError('无法连接本地服务，请确认 Hephaestus 正在运行', {
+            code: error && error.name === 'AbortError' ? 'timeout' : 'network',
+            cause: error,
+          });
+        }
+        if (!response.ok) {
+          let payload = null;
+          try {
+            const text = await response.text();
+            if (text) { try { payload = JSON.parse(text); } catch { payload = text; } }
+          } catch { payload = null; }
+          const detail = payload && typeof payload === 'object'
+            ? (payload.detail || payload.message || JSON.stringify(payload))
+            : (payload || ('HTTP ' + response.status));
+          const message = typeof detail === 'string' ? detail : ('HTTP ' + response.status);
+          if (response.status === 409) {
+            throw new ConflictError(message, { status: 409, details: payload });
+          }
+          throw new DataPortError(message, { status: response.status, details: payload });
+        }
+        try {
+          return await response.blob();
+        } catch (error) {
+          throw new DataPortError('读取附件内容失败', { code: 'blob_read_failed', cause: error });
+        }
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
     };
 
     return request;
@@ -407,6 +462,11 @@
 
     function aiPath(suffix) { return AI_PREFIX + suffix; }
 
+    function attachmentPath(noteId, attachmentId, suffix) {
+      return '/api/v2/notes/' + encodeURIComponent(noteId)
+        + '/attachments/' + encodeURIComponent(attachmentId) + suffix;
+    }
+
     async function listAIConversations(options = {}) {
       const query = '?page=' + (Number(options.page) || 1)
         + '&page_size=' + (Number(options.pageSize) || 50)
@@ -570,6 +630,30 @@
       async updateSettings(patch) {
         return asObject(await request('/api/v2/settings', { method: 'PATCH', body: patch }));
       },
+      async listAttachments(noteId) {
+        return asArray(await request('/api/v2/notes/' + encodeURIComponent(noteId) + '/attachments')).map(asObject);
+      },
+      async uploadAttachment(noteId, file) {
+        if (!file) throw new DataPortError('请选择要上传的文件。', { code: 'invalid_file' });
+        if (typeof FormData === 'undefined') {
+          throw new DataPortError('当前环境不支持文件上传', { code: 'no_formdata' });
+        }
+        const form = new FormData();
+        form.append('file', file, file.name || 'attachment');
+        const created = await request('/api/v2/notes/' + encodeURIComponent(noteId) + '/attachments', {
+          method: 'POST', body: form, formData: true, timeoutMs: 180000,
+        });
+        return asObject(created);
+      },
+      async deleteAttachment(noteId, attachmentId) {
+        return asObject(await request(attachmentPath(noteId, attachmentId, ''), { method: 'DELETE' }));
+      },
+      async downloadAttachment(noteId, attachmentId) {
+        return request.blob(attachmentPath(noteId, attachmentId, '/download'), { timeoutMs: 180000 });
+      },
+      attachmentContentUrl(noteId, attachmentId) {
+        return attachmentPath(noteId, attachmentId, '/content');
+      },
     };
   }
 
@@ -719,6 +803,11 @@
       stopAIGeneration(id, messageId) { assertV2(); return v2.stopAIGeneration(id, messageId); },
       getSettings() { assertV2(); return v2.getSettings(); },
       updateSettings(patch) { assertV2(); return v2.updateSettings(patch); },
+      listAttachments(noteId) { assertV2(); return v2.listAttachments(noteId); },
+      uploadAttachment(noteId, file) { assertV2(); return v2.uploadAttachment(noteId, file); },
+      deleteAttachment(noteId, attachmentId) { assertV2(); return v2.deleteAttachment(noteId, attachmentId); },
+      downloadAttachment(noteId, attachmentId) { assertV2(); return v2.downloadAttachment(noteId, attachmentId); },
+      attachmentContentUrl(noteId, attachmentId) { assertV2(); return v2.attachmentContentUrl(noteId, attachmentId); },
       refreshTags() { assertV2(); v2.invalidateTags(); return v2.load(); },
     };
   }
