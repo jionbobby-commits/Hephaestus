@@ -12,6 +12,7 @@ from typing import Any
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, selectinload
 
+from app.v2.attachments import begin_immediate_write, remove_attachment_files
 from app.v2.contracts import (
     AIProviderConfigCreate,
     AIProviderConfigRead,
@@ -255,14 +256,45 @@ class SqlAlchemyDataPort:
         return note_to_public(self._note(note_id))
 
     def delete_note(self, note_id: str, *, permanent: bool = False) -> None:
-        note = self._note(note_id)
         if not permanent:
             self.trash_note(note_id)
             return
-        # ORM many-to-many handling removes only this note's link rows. Shared
-        # attachment metadata and files must survive for other notes.
-        self.session.delete(note)
-        self.session.commit()
+        stored_names: list[str] = []
+        begin_immediate_write(self.session)
+        try:
+            note = self._note(note_id)
+            linked_attachments = list(note.attachments)
+            # ORM many-to-many handling removes this note's link rows.  Attachment
+            # metadata is removed only for rows with no remaining link.
+            self.session.delete(note)
+            self.session.flush()
+            if linked_attachments:
+                attachment_ids = [attachment.id for attachment in linked_attachments]
+                still_linked = set(
+                    self.session.execute(
+                        select(v2_note_attachments.c.attachment_id)
+                        .where(v2_note_attachments.c.attachment_id.in_(attachment_ids))
+                        .distinct()
+                    ).scalars().all()
+                )
+                orphan_ids = [
+                    attachment.id for attachment in linked_attachments
+                    if attachment.id not in still_linked
+                ]
+                if orphan_ids:
+                    stored_names = list(
+                        self.session.scalars(
+                            select(AttachmentV2.stored_name).where(AttachmentV2.id.in_(orphan_ids))
+                        ).all()
+                    )
+                    self.session.execute(
+                        delete(AttachmentV2).where(AttachmentV2.id.in_(orphan_ids))
+                    )
+            self.session.commit()
+        except Exception:
+            self.session.rollback()
+            raise
+        remove_attachment_files(self.session, stored_names)
 
     # ---------- tags ----------
 

@@ -6,6 +6,10 @@ import {
   type AppSettings,
   type AppSettingsPatch,
   type Attachment,
+  type AttachmentBlobStore,
+  type AttachmentDeleteResult,
+  type AttachmentDownload,
+  type AttachmentUploadInput,
   type Conversation,
   type ConversationCreateInput,
   type ConversationPage,
@@ -34,6 +38,15 @@ import {
   requireTitle,
   validateColor,
 } from "./contracts.ts";
+import {
+  attachmentCanInline,
+  attachmentResponseHeaders,
+  DEFAULT_MAX_ATTACHMENT_BYTES,
+  prepareAttachmentUpload,
+  safeAttachmentMediaType,
+  sha256Hex,
+  validateStoredAttachmentName,
+} from "./attachment-format.ts";
 import { SCHEMA_SQL } from "./schema.ts";
 import type { SqliteClient } from "./sqlite.ts";
 
@@ -46,7 +59,7 @@ interface NoteRow {
 interface TagRow { id: string; name: string; color: string; created_at: string; updated_at: string; }
 interface AttachmentRow {
   id: string; original_name: string; mime: string; size: number;
-  sha256: string; kind: Attachment["kind"]; created_at: string;
+  sha256: string; kind: Attachment["kind"]; stored_name: string; created_at: string;
 }
 interface ProviderRow {
   id: string; kind: AIProviderConfig["kind"]; label: string; base_url: string;
@@ -158,13 +171,28 @@ function messageOf(row: MessageRow): Message {
 
 function placeholders(count: number): string { return new Array(count).fill("?").join(", "); }
 
+export interface SqliteDataPortOptions {
+  /** Required for upload, reading attachment bytes and last-reference cleanup. */
+  attachments?: AttachmentBlobStore;
+  maxAttachmentBytes?: number;
+}
+
 export class SqliteDataPort {
   private client: SqliteClient;
+  private attachments?: AttachmentBlobStore;
+  private maxAttachmentBytes: number;
 
-  constructor(client: SqliteClient) { this.client = client; }
+  constructor(client: SqliteClient, options: SqliteDataPortOptions = {}) {
+    this.client = client;
+    this.attachments = options.attachments;
+    const limit = options.maxAttachmentBytes;
+    this.maxAttachmentBytes = typeof limit === "number" && Number.isFinite(limit) && limit > 0
+      ? Math.trunc(limit)
+      : DEFAULT_MAX_ATTACHMENT_BYTES;
+  }
 
-  static async open(client: SqliteClient): Promise<SqliteDataPort> {
-    const port = new SqliteDataPort(client);
+  static async open(client: SqliteClient, options: SqliteDataPortOptions = {}): Promise<SqliteDataPort> {
+    const port = new SqliteDataPort(client, options);
     await port.initialize();
     return port;
   }
@@ -381,10 +409,32 @@ export class SqliteDataPort {
 
   async deleteNote(noteId: string, permanent = false): Promise<void> {
     if (!permanent) { await this.trashNote(noteId); return; }
-    await this.transaction(async () => {
+    const storedNames = await this.transaction<string[]>(async () => {
       await this.noteRow(noteId);
+      const linkedRows = await this.client.all<AttachmentRow>(
+        "SELECT a.* FROM v2_attachments a JOIN v2_note_attachments na ON na.attachment_id = a.id WHERE na.note_id = ? ORDER BY a.created_at, a.id",
+        [noteId],
+      );
+      await this.client.run("DELETE FROM v2_note_attachments WHERE note_id = ?", [noteId]);
       await this.client.run("DELETE FROM v2_notes WHERE id = ?", [noteId]);
+      if (!linkedRows.length) return [];
+      const attachmentIds = [...new Set(linkedRows.map((row) => row.id))];
+      const remaining = await this.client.all<{ attachment_id: string }>(
+        `SELECT DISTINCT attachment_id FROM v2_note_attachments WHERE attachment_id IN (${placeholders(attachmentIds.length)})`,
+        attachmentIds,
+      );
+      const stillLinked = new Set(remaining.map((row) => row.attachment_id));
+      const orphans = linkedRows.filter((row) => !stillLinked.has(row.id));
+      if (!orphans.length) return [];
+      const names = orphans.map((row) => validateStoredAttachmentName(row.stored_name));
+      this.requireAttachmentStore("清理未引用附件");
+      await this.client.run(
+        `DELETE FROM v2_attachments WHERE id IN (${placeholders(orphans.length)})`,
+        orphans.map((row) => row.id),
+      );
+      return names;
     });
+    await this.removeStoredBlobs(storedNames);
   }
 
   async listTags(): Promise<Tag[]> {
@@ -682,6 +732,161 @@ export class SqliteDataPort {
       );
       return messageOf(row);
     });
+  }
+
+  private requireAttachmentStore(action: string): AttachmentBlobStore {
+    if (!this.attachments) {
+      throw new DataPortError(`移动端附件存储未配置，无法${action}。`);
+    }
+    return this.attachments;
+  }
+
+  private async removeStoredBlobs(storedNames: string[]): Promise<void> {
+    const store = this.attachments;
+    if (!store || !storedNames.length) return;
+    for (const storedName of new Set(storedNames)) {
+      try {
+        await store.remove(validateStoredAttachmentName(storedName));
+      } catch {
+        // Best-effort after a committed metadata deletion; an I/O failure can
+        // leave only an unreferenced blob, never a row pointing at a missing one.
+      }
+    }
+  }
+
+  private async attachmentRow(noteId: string, attachmentId: string): Promise<AttachmentRow> {
+    await this.noteRow(noteId);
+    const row = await this.client.get<AttachmentRow>(
+      "SELECT a.* FROM v2_attachments a JOIN v2_note_attachments na ON na.attachment_id = a.id WHERE na.note_id = ? AND a.id = ?",
+      [noteId, attachmentId],
+    );
+    if (!row) throw new NotFoundError("附件不存在或不属于该笔记。");
+    return row;
+  }
+
+  private async verifiedAttachment(noteId: string, attachmentId: string): Promise<{ row: AttachmentRow; bytes: Uint8Array }> {
+    const row = await this.attachmentRow(noteId, attachmentId);
+    const store = this.requireAttachmentStore("读取");
+    const storedName = validateStoredAttachmentName(row.stored_name);
+    let bytes: Uint8Array;
+    try {
+      bytes = await store.read(storedName);
+    } catch (error) {
+      if (error instanceof DataPortError) throw error;
+      throw new DataPortError("无法读取附件文件。");
+    }
+    if (!(bytes instanceof Uint8Array)) throw new DataPortError("附件存储返回了无效数据。");
+    if (bytes.byteLength !== Number(row.size)) {
+      throw new DataPortError("附件大小与记录不一致，文件可能已被修改。");
+    }
+    const digest = await sha256Hex(bytes);
+    if (digest.toLowerCase() !== String(row.sha256).toLowerCase()) {
+      throw new DataPortError("附件 SHA256 校验失败，文件可能已被修改。");
+    }
+    return { row, bytes };
+  }
+
+  private buildAttachmentDownload(row: AttachmentRow, bytes: Uint8Array, allowInline: boolean): AttachmentDownload {
+    const mediaType = safeAttachmentMediaType(row.mime);
+    const inline = allowInline && attachmentCanInline(row);
+    return {
+      attachment: attachmentOf(row),
+      bytes,
+      mediaType,
+      inline,
+      headers: attachmentResponseHeaders(row.original_name, inline),
+    };
+  }
+
+  async uploadAttachment(noteId: string, input: AttachmentUploadInput): Promise<Attachment> {
+    const prepared = await prepareAttachmentUpload(input, this.maxAttachmentBytes);
+    const store = this.requireAttachmentStore("上传");
+    const attachmentId = newId();
+    const storedName = `${attachmentId}${prepared.extension}`;
+    const createdAt = nowIso();
+    let wrote = false;
+    try {
+      await this.transaction(async () => {
+        const note = await this.noteRow(noteId);
+        if (Number(note.is_trashed)) throw new ConflictError("回收站中的笔记为只读，恢复后才能添加附件。");
+        validateStoredAttachmentName(storedName);
+        await store.write(storedName, prepared.bytes);
+        wrote = true;
+        await this.client.run(
+          "INSERT INTO v2_attachments (id,original_name,mime,size,sha256,kind,stored_name,created_at) VALUES (?,?,?,?,?,?,?,?)",
+          [
+            attachmentId, prepared.originalName, prepared.mime, prepared.size,
+            prepared.sha256, prepared.kind, storedName, createdAt,
+          ],
+        );
+        await this.client.run(
+          "INSERT INTO v2_note_attachments (note_id,attachment_id) VALUES (?,?)",
+          [noteId, attachmentId],
+        );
+      });
+    } catch (error) {
+      if (wrote) await this.removeStoredBlobs([storedName]);
+      throw error;
+    }
+    return {
+      id: attachmentId,
+      original_name: prepared.originalName,
+      mime: prepared.mime,
+      size: prepared.size,
+      sha256: prepared.sha256,
+      kind: prepared.kind,
+      created_at: createdAt,
+    };
+  }
+
+  async downloadAttachment(noteId: string, attachmentId: string): Promise<AttachmentDownload> {
+    const { row, bytes } = await this.verifiedAttachment(noteId, attachmentId);
+    return this.buildAttachmentDownload(row, bytes, false);
+  }
+
+  /** Inline preview is limited to verified raster images; other types download. */
+  async readAttachmentContent(noteId: string, attachmentId: string): Promise<AttachmentDownload> {
+    const { row, bytes } = await this.verifiedAttachment(noteId, attachmentId);
+    return this.buildAttachmentDownload(row, bytes, true);
+  }
+
+  async deleteAttachment(noteId: string, attachmentId: string): Promise<AttachmentDeleteResult> {
+    const outcome = await this.transaction<{ storedName: string | null; result: AttachmentDeleteResult }>(async () => {
+      const note = await this.noteRow(noteId);
+      if (Number(note.is_trashed)) throw new ConflictError("回收站中的笔记为只读，恢复后才能删除附件。");
+      const row = await this.attachmentRow(noteId, attachmentId);
+      const countRow = await this.client.get<{ total: number }>(
+        "SELECT COUNT(*) AS total FROM v2_note_attachments WHERE attachment_id = ?",
+        [attachmentId],
+      );
+      const linkCount = Number(countRow?.total ?? 0);
+      let storedName: string | null = null;
+      if (linkCount > 1) {
+        await this.client.run(
+          "DELETE FROM v2_note_attachments WHERE note_id = ? AND attachment_id = ?",
+          [noteId, attachmentId],
+        );
+      } else {
+        storedName = validateStoredAttachmentName(row.stored_name);
+        this.requireAttachmentStore("删除最后一条引用并清理");
+        await this.client.run(
+          "DELETE FROM v2_note_attachments WHERE note_id = ? AND attachment_id = ?",
+          [noteId, attachmentId],
+        );
+        await this.client.run("DELETE FROM v2_attachments WHERE id = ?", [attachmentId]);
+      }
+      return {
+        storedName,
+        result: {
+          id: attachmentId,
+          detached: true,
+          deleted: linkCount <= 1,
+          remaining_links: Math.max(0, linkCount - 1),
+        },
+      };
+    });
+    if (outcome.storedName) await this.removeStoredBlobs([outcome.storedName]);
+    return outcome.result;
   }
 
   async listAttachments(noteId: string): Promise<Attachment[]> {

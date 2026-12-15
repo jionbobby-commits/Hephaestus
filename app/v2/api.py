@@ -171,6 +171,8 @@ def delete_note(
         port.delete_note(note_id, permanent=permanent)
     except NotFoundError as exc:
         raise _not_found(exc) from exc
+    except AttachmentError as exc:
+        raise _attachment_error(exc) from exc
     except OperationalError as exc:
         raise _schema_missing(exc) from exc
     return Response(status_code=status.HTTP_204_NO_CONTENT)

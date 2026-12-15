@@ -18,8 +18,8 @@ from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import UploadFile
-from sqlalchemy import delete, func, insert, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import delete, func, insert, select, text
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from app.v2.attachment_store import (
@@ -86,6 +86,68 @@ class AttachmentFile:
     path: Path
     media_type: str
     headers: dict[str, str]
+
+
+def begin_immediate_write(session: Session) -> None:
+    """Serialize attachment metadata mutations before reading link counts.
+
+    SQLite's default deferred transaction lets two sessions read the same link
+    count before either writes.  Starting an IMMEDIATE transaction acquires the
+    write reservation up front, so count-and-delete decisions are serialized by
+    SQLite itself.  A session opened only by prior reads is ended first; pending
+    uncommitted writes are never committed silently.
+    """
+    bind = session.get_bind()
+    dialect = getattr(bind, "dialect", None)
+    if dialect is None or dialect.name != "sqlite":
+        return
+    if session.in_transaction():
+        if session.new or session.dirty or session.deleted:
+            raise AttachmentError(
+                "database_busy",
+                "当前会话存在未提交修改，无法安全开始删除事务。",
+                409,
+            )
+        session.commit()
+    try:
+        session.execute(text("BEGIN IMMEDIATE"))
+    except OperationalError as exc:
+        session.rollback()
+        raise AttachmentError("database_locked", "数据库正忙，请稍后重试。", 503) from exc
+
+
+def remove_attachment_files(session: Session, stored_names: list[str] | tuple[str, ...]) -> None:
+    """Best-effort removal of files whose metadata was already committed as deleted.
+
+    This must run only after the database transaction commits.  If the process
+    stops between commit and unlink, the only residue is an unreferenced file;
+    no database row can point at a missing file, and other files are never
+    touched.  Every path still goes through the attachment root containment
+    checks before unlinking.
+    """
+    names = list(dict.fromkeys(str(name) for name in stored_names if name))
+    if not names:
+        return
+    try:
+        root = _attachment_root(session, create=False)
+    except AttachmentError as exc:
+        LOGGER.warning("附件元数据已删除，但无法定位附件根目录，文件保留：%s", exc.message)
+        return
+    for stored_name in names:
+        try:
+            path = attachment_path(root, stored_name)
+            if not path.exists():
+                continue
+            if not path.is_file():
+                LOGGER.warning("附件元数据已删除，但存储路径不是普通文件，已跳过 stored_name=%s", stored_name)
+                continue
+            path.unlink()
+        except AttachmentPathError:
+            LOGGER.warning("附件元数据已删除，但存储路径不安全，已跳过 stored_name=%s", stored_name)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            LOGGER.warning("附件元数据已删除，但附件文件清理失败 stored_name=%s", stored_name)
 
 
 def get_max_upload_bytes() -> int:
@@ -450,95 +512,59 @@ def prepare_attachment_content(
 
 
 def delete_attachment(session: Session, note_id: str, attachment_id: str) -> AttachmentDeleteRead:
-    """Detach an attachment; delete file and metadata only for its last link."""
-    note = session.get(NoteV2, note_id)
-    if note is None:
-        raise AttachmentError("note_not_found", "笔记不存在。", 404)
-    if note.is_trashed:
-        raise AttachmentError("note_trashed", "回收站中的笔记为只读，恢复后才能删除附件。", 409)
-    attachment = _linked_attachment(session, note_id, attachment_id)
-    if attachment is None:
-        raise AttachmentError("attachment_not_found", "附件不存在或不属于该笔记。", 404)
+    """Detach an attachment; delete metadata and file only for its last link.
 
-    link_count = int(
-        session.scalar(
-            select(func.count())
-            .select_from(v2_note_attachments)
-            .where(v2_note_attachments.c.attachment_id == attachment_id)
-        )
-        or 0
-    )
-    if link_count > 1:
-        try:
-            session.execute(
-                delete(v2_note_attachments).where(
-                    v2_note_attachments.c.note_id == note_id,
-                    v2_note_attachments.c.attachment_id == attachment_id,
-                )
+    The link count and deletion run inside one serialized SQLite write
+    transaction (BEGIN IMMEDIATE).  The file is unlinked only after the commit
+    succeeds, so a database failure can never leave a live attachment row whose
+    file has already been removed.  A crash or unlink error after commit leaves
+    at most an unreferenced file, never a dangling metadata row.
+    """
+    stored_name: str | None = None
+    link_count = 0
+    begin_immediate_write(session)
+    try:
+        note = session.get(NoteV2, note_id)
+        if note is None:
+            raise AttachmentError("note_not_found", "笔记不存在。", 404)
+        if note.is_trashed:
+            raise AttachmentError("note_trashed", "回收站中的笔记为只读，恢复后才能删除附件。", 409)
+        attachment = _linked_attachment(session, note_id, attachment_id)
+        if attachment is None:
+            raise AttachmentError("attachment_not_found", "附件不存在或不属于该笔记。", 404)
+
+        link_count = int(
+            session.scalar(
+                select(func.count())
+                .select_from(v2_note_attachments)
+                .where(v2_note_attachments.c.attachment_id == attachment_id)
             )
-            session.commit()
-        except Exception:
-            session.rollback()
-            raise
-        _expire_note_attachments(session, note)
-        return AttachmentDeleteRead(
-            id=attachment_id,
-            detached=True,
-            deleted=False,
-            remaining_links=link_count - 1,
+            or 0
         )
-
-    root = _attachment_root(session, create=False)
-    try:
-        path = attachment_path(root, attachment.stored_name)
-    except AttachmentPathError as exc:
-        raise AttachmentError("attachment_path_invalid", "附件存储路径无效，已拒绝删除。", 409) from exc
-
-    quarantine: Path | None = None
-    file_moved = False
-    if path.exists():
-        if not path.is_file():
-            raise AttachmentError("attachment_path_invalid", "附件存储路径不是普通文件，已拒绝删除。", 409)
-        quarantine = path.parent / f".{path.name}.deleting-{uuid.uuid4().hex}.tmp"
-        try:
-            os.replace(path, quarantine)
-        except OSError as exc:
-            raise AttachmentError(
-                "attachment_delete_failed",
-                "无法删除附件文件，请检查附件目录权限。",
-                503,
-            ) from exc
-        file_moved = True
-
-    try:
         session.execute(
             delete(v2_note_attachments).where(
                 v2_note_attachments.c.note_id == note_id,
                 v2_note_attachments.c.attachment_id == attachment_id,
             )
         )
-        session.execute(delete(AttachmentV2).where(AttachmentV2.id == attachment_id))
+        if link_count <= 1:
+            stored_name = attachment.stored_name
+            session.execute(delete(AttachmentV2).where(AttachmentV2.id == attachment_id))
         session.commit()
-    except Exception as exc:
+    except Exception:
         session.rollback()
-        if file_moved and quarantine is not None:
-            try:
-                os.replace(quarantine, path)
-            except OSError as restore_exc:
-                LOGGER.error("附件删除回滚失败，隔离文件仍保留 filename=%s", quarantine.name)
-                raise AttachmentError(
-                    "attachment_delete_failed",
-                    "删除附件失败，且无法恢复附件文件；请勿继续写入并检查附件目录。",
-                    500,
-                ) from restore_exc
         raise
 
     _expire_note_attachments(session, note)
-    if file_moved and quarantine is not None:
-        try:
-            quarantine.unlink()
-        except OSError:
-            LOGGER.warning("附件已删除，但隔离文件清理失败 filename=%s", quarantine.name)
+    if link_count > 1:
+        return AttachmentDeleteRead(
+            id=attachment_id,
+            detached=True,
+            deleted=False,
+            remaining_links=link_count - 1,
+        )
+    if stored_name is not None:
+        remove_attachment_files(session, [stored_name])
     return AttachmentDeleteRead(
         id=attachment_id,
         detached=True,

@@ -139,4 +139,4 @@ def test_attachment_link_is_shared_and_never_double_deleted(port: SqlAlchemyData
     assert len(port.list_attachments(second.id)) == 1
     assert port.session.get(AttachmentV2, "att_shared") is not None
     port.delete_note(second.id, permanent=True)
-    assert port.session.get(AttachmentV2, "att_shared") is not None
+    assert port.session.get(AttachmentV2, "att_shared") is None

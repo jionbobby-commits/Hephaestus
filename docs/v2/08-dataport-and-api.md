@@ -1,6 +1,6 @@
 # DataPort 与 /api/v2（B1.3 / B1.4 / B2）
 
-状态：Python 与 TypeScript DataPort 已实现；/api/v2 已注册；B2 已完成前端 DataPort 接入、四态检测与安全回退；旧 /api/state 和 /notes 未修改。2026-12-14 Phase E 源码新增附件上传/预览/下载/删除 API 与前端 DataPort 附件方法（仅 V2 模式）；尚未运行本轮自动化/回归/安装包测试，也未进入 2.0.2-rc.1 候选包。TypeScript 移动端 DataPort 只保留 listAttachments。
+状态：Python 与 TypeScript DataPort 已实现；/api/v2 已注册；B2 已完成前端 DataPort 接入、四态检测与安全回退；旧 /api/state 和 /notes 未修改。2026-12-14 Phase E 源码新增附件上传/预览/下载/删除 API 与前端 DataPort 附件方法（仅 V2 模式）；2026-12-15 第二轮补齐永久删除笔记的未引用附件清理、SQLite 写事务并发保护和移动端 TypeScript DataPort 附件上传/列表/下载/内容读取/删除方法。移动端使用可注入的 AttachmentBlobStore（NodeAttachmentStore 仅为开发适配器），仍没有原生壳或移动 UI。上述 Phase E 增量尚未运行自动化/回归/安装包测试或 tsc，也未进入 2.0.2-rc.1 候选包。
 
 ## 1. 分层
 
@@ -33,7 +33,8 @@ UI / API 路由
 
 - upload_attachment(session, note_id, upload, ...) -> AttachmentRead：multipart 流式写入附件根目录，校验 20 MiB 默认上限（HEPHAESTUS_ATTACHMENT_MAX_BYTES 可调）、文件名、魔数类型、大小和 SHA256；事务写 v2_attachments 与 v2_note_attachments，失败清理临时/已发布文件。
 - prepare_attachment_content(session, note_id, attachment_id, allow_inline) -> AttachmentFile：校验笔记-附件关联、stored_name 路径、实际文件大小和 SHA256；仅安全栅格图片可内联，其余强制附件下载。
-- delete_attachment(session, note_id, attachment_id) -> AttachmentDeleteRead：优先解除当前关联；仅当无其他关联时隔离文件后删除元数据与文件，失败回滚。
+- delete_attachment(session, note_id, attachment_id) -> AttachmentDeleteRead：SQLite 下先执行 BEGIN IMMEDIATE，序列化引用计数检查与删除；优先解除当前关联；仅当无其他关联时在同一事务删除元数据，提交成功后才清理文件，提交失败回滚且不触碰文件。
+- delete_note(note_id, permanent=True)：同样先 BEGIN IMMEDIATE；在删除笔记与关联的同一事务中，只删除不再被任何笔记引用的附件元数据，提交后再尽力清理对应文件；共享附件保留，回收站软删除不清理附件。
 - 配套纯 ASGI 中间件 app/v2/attachment_middleware.py 在 multipart 解析前限制上传请求体（默认 20 MiB + 64 KiB multipart 余量），超限返回 413。
 
 标签：
@@ -65,13 +66,14 @@ UI / API 路由
 
 ## 3. TypeScript DataPort
 
-文件：mobile/src/dataport.ts。构造：new SqliteDataPort(client: SqliteClient)。
+文件：mobile/src/dataport.ts。构造：new SqliteDataPort(client: SqliteClient, options?: SqliteDataPortOptions)，其中 options 可传入 attachments: AttachmentBlobStore 与 maxAttachmentBytes；静态 open(client, options?) 兼容原调用。
 
-方法与 Python 对齐：listNotes、getNote、createNote、updateNote、setFavorite、trash、restore、deleteNote(permanent)、listTags、createTag、updateTag、deleteTag、getSettings、updateSettings、listAiProviders、createAiProvider、deleteAiProvider、listAttachments。Phase E 的附件上传、下载、预览 URL 和删除仅在 Web 前端 static/dataport.js 的 V2 适配器中实现，移动端 TypeScript DataPort 本轮未同步这些方法。
+方法与 Python 对齐：listNotes、getNote、createNote、updateNote、setFavorite、trash、restore、deleteNote(permanent)、listTags、createTag、updateTag、deleteTag、getSettings、updateSettings、listAiProviders、createAiProvider、deleteAiProvider、listAttachments。Phase E 第二轮新增 uploadAttachment(noteId, input)、downloadAttachment(noteId, attachmentId)、readAttachmentContent(noteId, attachmentId)、deleteAttachment(noteId, attachmentId)，并让永久 deleteNote 清理无其他引用的附件元数据与文件；listAttachments 复用原有实现。mobile/src/attachment-format.ts 对齐后端文件名、魔数类型、20 MiB 默认上限、SHA256 和响应头规则；mobile/src/node-attachment-store.ts 提供 Node 文件系统开发适配器，但不是原生移动壳或 UI。
 
 实现细节：
 
-- 事务使用 BEGIN IMMEDIATE，失败 ROLLBACK。
+- 事务使用 BEGIN IMMEDIATE，失败 ROLLBACK；附件上传、解除关联和永久删除笔记的引用计数判断与元数据删除在同一写事务内完成，SQLite 写锁使并发删除串行化。
+- 附件读取会校验文件大小和 SHA256；仅安全位图图片允许 content 内联，其余返回 download 语义。文件物理删除只发生在数据库提交成功之后，失败或中断最多留下未引用文件，不会留下指向缺失文件的元数据。上传、读取附件字节、删除最后一条引用以及带无引用附件的永久删除需要注入 AttachmentBlobStore；未注入时抛出 DataPortError 且不修改数据库。stored_name 接受附件根目录下的规范相对 POSIX 路径（可含子目录），NodeAttachmentStore 会拒绝符号链接路径。
 - 布尔值在读写时转换 0/1。
 - revision 冲突抛 ConflictError；不存在抛 NotFoundError；无效标签引用抛 InvalidReferenceError。
 - createAiProvider 返回对象显式构造，不包含 key_ref，避免 spread 泄漏。
@@ -90,14 +92,14 @@ UI / API 路由
 | POST | /notes | 创建，201 |
 | GET | /notes/{id} | 详情 |
 | PATCH | /notes/{id} | 局部更新，可带 revision |
-| DELETE | /notes/{id} | 默认软删除；permanent=true 永久删除，204 |
+| DELETE | /notes/{id} | 默认软删除（不清理附件）；permanent=true 永久删除，删除不再被引用的附件元数据并在提交后清理文件，204 |
 | PATCH | /notes/{id}/favorite | 收藏/取消收藏 |
 | POST | /notes/{id}/restore | 从回收站恢复 |
 | GET | /notes/{id}/attachments | 附件元数据列表（V2） |
 | POST | /notes/{id}/attachments | multipart（字段 file）上传，201 返回 AttachmentRead；默认单文件 20 MiB；笔记不存在 404，回收站 409，超限 413 |
 | GET | /notes/{id}/attachments/{attachment_id}/content | 校验关联/文件大小/SHA256 后返回内容；仅 PNG/JPEG/GIF/WebP/BMP 内联，其余强制 attachment；失败 404/409 |
 | GET | /notes/{id}/attachments/{attachment_id}/download | 同样校验后始终以 Content-Disposition: attachment 下载；中文文件名使用 RFC 5987 |
-| DELETE | /notes/{id}/attachments/{attachment_id} | 解除当前笔记关联；仍有其他引用时只解除，否则删除文件与元数据；返回 AttachmentDeleteRead {id, detached, deleted, remaining_links} |
+| DELETE | /notes/{id}/attachments/{attachment_id} | 在 BEGIN IMMEDIATE 写事务中解除当前笔记关联；仍有其他引用时只解除，否则删除元数据并在提交后清理文件；返回 AttachmentDeleteRead {id, detached, deleted, remaining_links} |
 | GET/POST | /tags | 标签列表/创建 |
 | PATCH/DELETE | /tags/{id} | 更新/删除标签 |
 | GET/PATCH | /settings | 设置读取/局部更新 |
@@ -152,7 +154,7 @@ AI 端点由 app/v2/ai/api.py 的子路由承接，前缀仍是 /api/v2/ai。服
 
 ## 5. 契约测试
 
-以下为既有记录；2026-12-14 Phase E 源码本轮未运行任何 pytest、专项、回归或安装包测试，未新增或更新附件测试。
+以下为既有记录；2026-12-14 Phase E 源码和 2026-12-15 第二轮源码均未运行任何 pytest、专项、回归、tsc 或安装包测试。第二轮仅更新 tests/test_v2_dataport.py 中共享附件在最后一次永久删除后元数据应为 None 的旧断言；移动端未新增测试。
 
 - Python：tests/test_v2_dataport.py 6 项、test_v2_api.py 3 项、test_v2_contract_fixture.py 1 项、test_v2_status.py 5 项、test_v2_ui.py 5 项（真实 WebView2，含初始化失败恢复）。
 - 前端 DataPort：tests/frontend/dataport.test.cjs 8 项（Node 内置测试，无 npm 依赖）。
@@ -161,9 +163,9 @@ AI 端点由 app/v2/ai/api.py 的子路由承接，前缀仍是 /api/v2/ai。服
 
 ## 6. 未完成 / 后续
 
-- Phase E 源码已实现附件上传、列表、安全图片预览、下载、按引用计数删除及前端编辑区管理，并接入 DataPort。该增量未运行本轮测试、未进入 2.0.2-rc.1 候选包；移动端 DataPort 未增加相应写方法，永久删除笔记不自动清理未引用附件，也没有后台孤立清理任务。已有附件文件仍按 v2_attachments.stored_name 被备份/恢复处理。
+- Phase E 源码已实现附件上传、列表、安全图片预览、下载、按引用计数删除及前端编辑区管理，并接入 DataPort；2026-12-15 第二轮补齐永久删除笔记时清理无引用附件、BEGIN IMMEDIATE 并发串行化，以及移动端 TypeScript DataPort 的附件上传/列表/下载/内容读取/删除方法。该增量未运行测试、tsc 或打包，未进入 2.0.2-rc.1 候选包。仍没有后台孤立清理任务、原生移动壳或移动 UI；数据库提交后文件清理失败或进程中断只留下未引用文件，没有恢复日志。已有附件文件仍按 v2_attachments.stored_name 被备份/恢复处理。
 - Capacitor 原生 SQLite 适配器、真实 Android/iOS 壳属于阶段 G。
 - C1 已完成 AI Provider 配置、密钥托管、模型列表、连接测试和非流式文本聊天。
 - C2 已完成对话数据契约、本机 Capability Token、流式引擎、停止/重新生成和 /ai/conversations/* API；聊天 UI、人格、RAG、语音仍属于 C3 及后续阶段。
 - 前端已接入 /api/v2（B2）；真实用户库仍未迁移，因此当前真实运行仍走 /api/state。C2 AI 端点未接入现有界面。
-- 真实库迁移、冲突中心、移动端附件壳与后续阶段分别需要单独授权；附件管理 Phase E 源码尚未发布或验证。
+- 真实库迁移、冲突中心、移动端原生附件壳与后续阶段分别需要单独授权；附件管理 Phase E 源码尚未发布或验证。

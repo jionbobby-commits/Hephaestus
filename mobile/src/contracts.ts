@@ -33,6 +33,38 @@ export interface Attachment {
   created_at: string;
 }
 
+/** Binary body accepted by attachment upload; client-supplied mime is ignored. */
+export interface AttachmentUploadInput {
+  name: string;
+  mime?: string;
+  data: Uint8Array | Blob;
+}
+
+/** Result of detaching one note link and possibly removing the shared attachment. */
+export interface AttachmentDeleteResult {
+  id: string;
+  detached: boolean;
+  deleted: boolean;
+  remaining_links: number;
+}
+
+/** Verified attachment bytes plus the headers an HTTP adapter must send. */
+export interface AttachmentDownload {
+  attachment: Attachment;
+  bytes: Uint8Array;
+  mediaType: string;
+  inline: boolean;
+  headers: Record<string, string>;
+}
+
+/** Local blob storage used by DataPort adapters (Node dev store or native shell). */
+export interface AttachmentBlobStore {
+  write(storedName: string, bytes: Uint8Array): Promise<void>;
+  read(storedName: string): Promise<Uint8Array>;
+  /** Idempotent: a missing blob is treated as already removed. */
+  remove(storedName: string): Promise<void>;
+}
+
 export interface Note {
   id: string;
   title: string;
