@@ -1,6 +1,6 @@
 # DataPort 与 /api/v2（B1.3 / B1.4 / B2）
 
-状态：Python 与 TypeScript DataPort 已实现；/api/v2 已注册；B2 已完成前端 DataPort 接入、四态检测与安全回退；旧 /api/state 和 /notes 未修改。2026-12-14 Phase E 源码新增附件上传/预览/下载/删除 API 与前端 DataPort 附件方法（仅 V2 模式）；2026-12-15 第二轮补齐永久删除笔记的未引用附件清理、SQLite 写事务并发保护和移动端 TypeScript DataPort 附件上传/列表/下载/内容读取/删除方法。移动端使用可注入的 AttachmentBlobStore（NodeAttachmentStore 仅为开发适配器），仍没有原生壳或移动 UI。上述 Phase E 增量尚未运行自动化/回归/安装包测试或 tsc，也未进入 2.0.2-rc.1 候选包。
+状态：Python 与 TypeScript DataPort 已实现；/api/v2 已注册；B2 已完成前端 DataPort 接入、四态检测与安全回退；旧 /api/state 和 /notes 未修改。2026-12-14 Phase E 源码新增附件上传/预览/下载/删除 API 与前端 DataPort 附件方法（仅 V2 模式）；2026-12-15 第二轮补齐永久删除笔记的未引用附件清理、SQLite 写事务并发保护和移动端 TypeScript DataPort 附件上传/列表/下载/内容读取/删除方法。移动端使用可注入的 AttachmentBlobStore（NodeAttachmentStore 仅为开发适配器），仍没有原生壳或移动 UI。2026-12-16 第三轮源码新增 app/v2/attachment_maintenance.py 手动维护 CLI（scan/clean/recover/restore/purge），不新增 HTTP 路由；上述 Phase E 增量尚未运行自动化/回归/安装包测试或 tsc，也未进入 2.0.2-rc.1 候选包。
 
 ## 1. 分层
 
@@ -154,7 +154,7 @@ AI 端点由 app/v2/ai/api.py 的子路由承接，前缀仍是 /api/v2/ai。服
 
 ## 5. 契约测试
 
-以下为既有记录；2026-12-14 Phase E 源码和 2026-12-15 第二轮源码均未运行任何 pytest、专项、回归、tsc 或安装包测试。第二轮仅更新 tests/test_v2_dataport.py 中共享附件在最后一次永久删除后元数据应为 None 的旧断言；移动端未新增测试。
+以下为既有记录；2026-12-14 Phase E 源码、2026-12-15 第二轮源码和 2026-12-16 第三轮源码均未运行任何 pytest、专项、回归、tsc 或安装包测试。第二轮仅更新 tests/test_v2_dataport.py 中共享附件在最后一次永久删除后元数据应为 None 的旧断言；移动端未新增测试。第三轮仅新增源码与文档并做静态检查。
 
 - Python：tests/test_v2_dataport.py 6 项、test_v2_api.py 3 项、test_v2_contract_fixture.py 1 项、test_v2_status.py 5 项、test_v2_ui.py 5 项（真实 WebView2，含初始化失败恢复）。
 - 前端 DataPort：tests/frontend/dataport.test.cjs 8 项（Node 内置测试，无 npm 依赖）。
@@ -163,7 +163,7 @@ AI 端点由 app/v2/ai/api.py 的子路由承接，前缀仍是 /api/v2/ai。服
 
 ## 6. 未完成 / 后续
 
-- Phase E 源码已实现附件上传、列表、安全图片预览、下载、按引用计数删除及前端编辑区管理，并接入 DataPort；2026-12-15 第二轮补齐永久删除笔记时清理无引用附件、BEGIN IMMEDIATE 并发串行化，以及移动端 TypeScript DataPort 的附件上传/列表/下载/内容读取/删除方法。该增量未运行测试、tsc 或打包，未进入 2.0.2-rc.1 候选包。仍没有后台孤立清理任务、原生移动壳或移动 UI；数据库提交后文件清理失败或进程中断只留下未引用文件，没有恢复日志。已有附件文件仍按 v2_attachments.stored_name 被备份/恢复处理。
+- Phase E 源码已实现附件上传、列表、安全图片预览、下载、按引用计数删除及前端编辑区管理，并接入 DataPort；2026-12-15 第二轮补齐永久删除笔记时清理无引用附件、BEGIN IMMEDIATE 并发串行化，以及移动端 TypeScript DataPort 的附件上传/列表/下载/内容读取/删除方法。该增量未运行测试、tsc 或打包，未进入 2.0.2-rc.1 候选包。仍没有自动后台孤立清理任务、原生移动壳或移动 UI；数据库提交后文件清理失败或进程中断只留下未引用文件。2026-12-16 源码新增手动维护 CLI app/v2/attachment_maintenance.py：scan 只读识别孤儿/缺失/临时/异常文件，clean 需确认令牌并在独占数据库锁内隔离未引用文件，recover/restore 处理中断记录，purge 清理到期隔离文件；它不新增 API、不自动运行，也未测试。已有附件文件仍按 v2_attachments.stored_name 被备份/恢复处理。
 - Capacitor 原生 SQLite 适配器、真实 Android/iOS 壳属于阶段 G。
 - C1 已完成 AI Provider 配置、密钥托管、模型列表、连接测试和非流式文本聊天。
 - C2 已完成对话数据契约、本机 Capability Token、流式引擎、停止/重新生成和 /ai/conversations/* API；聊天 UI、人格、RAG、语音仍属于 C3 及后续阶段。

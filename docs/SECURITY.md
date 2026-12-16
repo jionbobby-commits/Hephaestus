@@ -70,7 +70,7 @@ font-src 'self' data:; connect-src 'self'; worker-src 'none'
 
 ## 附件存储与访问（Phase E 源码）
 
-以下控制适用于 2026-12-14 合入 main、2026-12-15 第二轮加固的 V2 附件管理源码，尚未进入 2.0.2-rc.1 候选包。
+以下控制适用于 2026-12-14 合入 main、2026-12-15 第二轮加固、2026-12-16 第三轮补充一致性维护的 V2 附件管理源码，尚未进入 2.0.2-rc.1 候选包。
 
 - **上传入口**：仅 `POST /api/v2/notes/{note_id}/attachments` 接收 multipart（字段名 `file`）。必须先确认目标笔记存在且不在回收站；回收站笔记返回 409。笔记不存在返回 404。旧版兼容模式不提供附件管理。
 - **请求体上限**：默认单文件上限 20 MiB（`HEPHAESTUS_ATTACHMENT_MAX_BYTES` 可调），multipart 额外留 64 KiB 边界/头部余量。纯 ASGI 中间件在 Starlette 解析 multipart 之前检查 `Content-Length` 并限制实际累计请求体大小，超限返回 413，避免无界缓冲或临时文件落盘。服务层在读取文件流时再次计数，防止绕过中间件或伪造大小。
@@ -81,7 +81,17 @@ font-src 'self' data:; connect-src 'self'; worker-src 'none'
 - **响应头**：附件内容响应设置白名单 MIME、`Content-Disposition`（中文文件名同时提供 ASCII 回退与 RFC 5987 `filename*=UTF-8''...`）、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: default-src 'none'; sandbox`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`、`Cache-Control: private, no-store` 和 `Cross-Origin-Resource-Policy: same-origin`。内联图片预览也带沙箱 CSP，不加载脚本或子资源。
 - **删除与引用计数**：`DELETE /api/v2/notes/{note_id}/attachments/{attachment_id}` 只对当前笔记的关联生效。若同一附件仍被其他笔记关联，仅解除当前关联并保留元数据和文件；仅当当前关联是最后一条时才删除元数据与文件。删除流程先在 SQLite 上执行 `BEGIN IMMEDIATE`，把引用计数检查与元数据删除放进同一写事务，其他写事务会在计数前被串行化，避免两个并发请求都把同一共享附件误判为“最后一条引用”。数据库提交成功后才按 `stored_name` 路径规则清理文件；数据库失败会回滚且不触碰文件。若进程在提交后、删除文件前中断，或文件删除失败，只会留下未引用文件并记录警告，不会留下指向缺失文件的元数据。
 - **与备份/恢复的关系**：备份按数据库中所有 `v2_attachments` 记录复制附件并校验路径/大小/SHA256；因此数据库中存在但文件缺失或哈希不符的附件（包括无笔记引用的孤立记录）会使备份明确失败。恢复会整体替换附件根目录，并在替换前校验备份中的全部附件。附件响应与备份逻辑不共享任何可写 URL 或下载缓存。
-- **已知边界**：传统笔记与 V2 附件接口都没有进程级认证，安全性依赖仅监听本机回环地址和单用户工作区；本机其他进程仍可直接读写数据库或附件目录。永久删除笔记时会删除不再被任何笔记引用的附件元数据，并在数据库提交后清理文件；仍被其他笔记共享的附件保留，回收站软删除不触发清理。当前没有后台孤立记录/文件回收任务、恢复日志或断电恢复日志，也没有将附件内容发送给 AI；提交后清理失败只留下未引用文件。上传期间及进程崩溃后的临时文件清理只覆盖正常结束路径。移动端 TypeScript DataPort 复用同一引用规则并要求注入 `AttachmentBlobStore`（`NodeAttachmentStore` 只是本地开发适配器），不提供原生壳或网络上传服务。
+- **已知边界**：传统笔记与 V2 附件接口都没有进程级认证，安全性依赖仅监听本机回环地址和单用户工作区；本机其他进程仍可直接读写数据库或附件目录。永久删除笔记时会删除不再被任何笔记引用的附件元数据，并在数据库提交后清理文件；仍被其他笔记共享的附件保留，回收站软删除不触发清理。2026-12-16 新增的附件存储维护工具可手动扫描并隔离清理未引用文件，但不会在应用启动时自动运行，也没有后台定时任务；没有将附件内容发送给 AI；提交后清理失败只留下未引用文件，可再用维护工具识别。上传正常结束路径会清理临时文件；进程异常中断留下的临时文件由维护工具按默认 24 小时宽限期识别。移动端 TypeScript DataPort 复用同一引用规则并要求注入 `AttachmentBlobStore`（`NodeAttachmentStore` 只是本地开发适配器），不提供原生壳或网络上传服务，也没有接入此维护工具。
+
+### 附件存储维护（Phase E 第三轮源码，2026-12-16）
+
+- **范围与入口**：新增独立模块 app/v2/attachment_maintenance.py，可通过 `python -m app.v2.attachment_maintenance <scan|clean|recover|restore|purge>` 调用。它不会在应用或桌面启动时自动执行，不挂接 HTTP API、桌面 UI 或安装包入口，也不会自动删除用户文件。默认只执行只读扫描。
+- **只读扫描与分类**：扫描用 SQLite `mode=ro` 和 `PRAGMA query_only=ON` 读取 v2_attachments 与新关联表 v2_note_attachments，不创建锁文件、维护目录或数据库文件，也不跟随符号链接/junction。结果区分 normal、unreferenced、missing、temporary、path_invalid、inaccessible、anomalous，并给出数量、字节数、相对路径、原因代码和说明；duplicate stored_name、大小或 SHA256 不符、特殊文件、扫描中变化的文件都列为异常，不会进入清理预览。不可访问目录下的记录归为 inaccessible，而不是 missing。
+- **可清理对象**：只有数据库无任何关联记录的真实普通文件（unreferenced），以及附件根目录顶层、文件名匹配 `.upload-<32 位小写十六进制>.tmp` 且早于临时文件宽限期（HEPHAESTUS_ATTACHMENT_TEMP_GRACE_SECONDS，默认 86400 秒）的临时文件（temporary）会进入清理预览。最近临时文件、缺失文件、路径异常、不可访问文件、异常/重复记录、仍有数据库关联的文件绝不会进入预览。清理令牌 `cleanup_preview.confirmation_token` 绑定当前候选的相对路径、大小、mtime_ns、原因及宽限期；执行时在独占锁内重新扫描，令牌不一致就拒绝。
+- **并发与移动**：`clean`、`recover`、`restore`、`purge` 先获取进程内 database_gate.write，再获取数据库独占 OS 文件锁（与备份/恢复采用相同先后顺序）；迁移期间其他遵循同一锁协议的 Hephaestus 会话/备份会被阻塞。扫描本身不加锁，遇到并发写或独占锁可能返回 database_locked 并中止。清理仅用同卷 `os.rename` 把源文件移入附件根目录之外的隔离区，不复制后删除、不覆盖已有目标；跨卷、锁、权限或任何访问失败都保留源文件并逐项记录原因。路径必须经 attachment_store 规范化与根目录 containment 校验；不安全的隔离目标会按单项失败处理，不会删除或覆盖源文件。
+- **隔离与保留期**：默认维护目录是附件根目录同级的 `attachment-maintenance`（桌面数据目录下即 `%LOCALAPPDATA%\Hephaestus\attachment-maintenance`），可用 HEPHAESTUS_ATTACHMENT_MAINTENANCE_DIR 覆盖，但拒绝与附件根目录互相包含或位于其内部。隔离文件位于 quarantine/<操作编号>/<相对路径>，默认保留 30 天（HEPHAESTUS_ATTACHMENT_QUARANTINE_DAYS，1–3650）。`purge --confirm PURGE-EXPIRED` 只永久删除终态操作（completed/completed_with_failures）中已到期的已校验隔离文件，且要求无待恢复或无法读取的操作记录；这是不可恢复的永久删除。若 purge 中断在已删文件但未更新日志之间，下次会把该隔离文件记为 missing，不会误称已恢复。
+- **异常中断与恢复**：每项操作在变更前写入 operations/<操作编号>.json 写前日志，逐项记录状态、结果和失败原因，并追加 history.jsonl。进程中断留下的 in_progress/restoring/recovery_incomplete 操作会被 scan 标为 pending_recovery，并阻止新的 clean/purge 和过期隔离删除。`recover --confirm RECOVER` 移回中断操作中的隔离文件（回滚为 rolled_back）；`restore --operation-id ID --confirm RESTORE` 恢复指定操作中的隔离文件（终态操作为 restored）。恢复要求源/隔离文件为普通文件、大小和 SHA256 与日志一致；若源和隔离同时存在、均缺失、路径异常或不可访问，则保留现场并标记 recovery_incomplete，后续可修复后再次恢复，绝不覆盖现有文件。损坏或无法读取的维护记录不会被自动修复或删除，并会阻止清理。
+- **日志隐私**：维护日志复用 `hephaestus.attachments.maintenance` logger 和项目现有日志目录，只记录操作编号、规范相对路径、数量、大小、错误码和原因，不记录笔记正文、附件内容、API Key、Token 或 Cookie。代码/数据库会话仍保持单机、非多用户边界。
 
 ## 已知限制
 
@@ -89,7 +99,7 @@ font-src 'self' data:; connect-src 'self'; worker-src 'none'
 - 没有多用户、权限、审计日志或远程访问控制。
 - CSP 仍允许内联样式和 HTTPS 图片，不能防御恶意样式或远程图片追踪。
 - 没有代码签名；Windows SmartScreen 可能提示未知发布者，请核对 Release 的 SHA256。
-- Phase E 附件管理及 2026-12-15 第二轮生命周期/并发/移动端 DataPort 增量仅完成源码与静态检查，尚未运行自动化/回归/tsc/安装包测试，也未进入 V2.0.2-rc.1 候选包；不要把该源码状态当作已验证发布能力。
+- Phase E 附件管理第一、二轮增量及 2026-12-16 第三轮附件存储维护工具仅完成源码与静态检查（py_compile/git diff --check），尚未运行自动化/专项/回归/tsc/安装包测试，也未进入 V2.0.2-rc.1 候选包；不要把该源码状态当作已验证发布能力，本工具尚未对真实用户库或真实附件执行过。
 - 未在干净 Windows 虚拟机、真实缺少 WebView2 的机器或断网/磁盘写满的物理机上完成全部验收；相关限制在阶段报告中如实记录。
 
 ## 2026-12-03 复核

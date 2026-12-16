@@ -8,6 +8,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -413,6 +414,10 @@ def test_restore_post_check_failure_rolls_back_and_keeps_safety(tmp_path: Path, 
 def test_restore_without_safety_keeps_failed_target_for_forensics(tmp_path: Path, monkeypatch):
     db = _make_db(tmp_path / "hephaestus.db", ["原数据"])
     backup = _backup(db, tmp_path)
+    # 本用例验证的是“不涉及附件替换”时恢复失败现场的保留。当前 create_backup
+    # 总是写入附件段，因此把备份改成旧版仅数据库布局，避免触发新版附件安全副本保护。
+    _rewrite_manifest(backup, lambda manifest: manifest.pop("attachments", None))
+    shutil.rmtree(backup_module._attachments_path(backup))
     original_replace = backup_module._replace_file
     original_inspect = backup_module.inspect_database
     state = {"replaced": False, "failed": False}

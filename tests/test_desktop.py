@@ -164,9 +164,13 @@ def test_prepare_environment_sets_database_env(
 ) -> None:
     monkeypatch.delenv("HEPHAESTUS_DATABASE_URL", raising=False)
     monkeypatch.delenv("HEPHAESTUS_DESKTOP", raising=False)
+    monkeypatch.delenv("HEPHAESTUS_ATTACHMENT_DIR", raising=False)
+    monkeypatch.delenv("HEPHAESTUS_AI_TOKEN", raising=False)
     paths = prepare_environment(resolve_paths(tmp_path / "desk"), allow_auto_import=False)
     assert os.environ["HEPHAESTUS_DATABASE_URL"] == paths.database_url
     assert os.environ["HEPHAESTUS_DESKTOP"] == "1"
+    assert os.environ["HEPHAESTUS_ATTACHMENT_DIR"] == str(paths.attachments_dir)
+    assert len(os.environ["HEPHAESTUS_AI_TOKEN"]) >= 32
     assert paths.logs_dir.is_dir()
     assert not paths.db_path.exists()
 

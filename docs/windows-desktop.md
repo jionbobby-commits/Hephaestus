@@ -132,6 +132,7 @@ macOS、Linux、Android、iOS 的 AI 原生桥接尚未完成，不能把 Window
     %LOCALAPPDATA%\Hephaestus\
       hephaestus.db                     # SQLite 数据库（笔记、附件元数据与前端状态）
       attachments\                      # 附件文件，按 stored_name 的相对路径保存
+      attachment-maintenance\           # 手动维护的写前日志、历史记录与隔离区（仅运行维护工具后出现）
       logs\hephaestus-desktop.log       # 运行日志（自动轮转，不记录笔记正文）
       config\                           # 预留配置目录
       backups\legacy-hephaestus-*.db    # 旧数据库导入前的备份
@@ -166,7 +167,7 @@ macOS、Linux、Android、iOS 的 AI 原生桥接尚未完成，不能把 Window
 
 ## 附件管理（V2 数据模式源码）
 
-以下入口本轮新增在源码和 main 分支，尚未进入 V2.0.2-rc.1 候选包，也未运行自动化/回归/安装包测试。
+以下入口本轮新增在源码和 main 分支，尚未进入 V2.0.2-rc.1 候选包，也未运行自动化/回归/安装包测试。2026-12-16 第三轮增加手动附件存储维护工具（一致性扫描、隔离清理与异常恢复），同样仅在源码，不随应用启动自动运行。
 
 - 只有 V2 数据模式的笔记才会显示可用的附件区域；旧版兼容模式只显示提示，不影响笔记编辑和保存。
 - 编辑正文下方可点击「添加附件」选择一个或多个本地文件。列表显示文件名、类型、大小，图片附件显示缩略图；图片可预览，任何附件都可下载。移除附件前会二次确认，并提示共享附件是否会被保留。
@@ -174,6 +175,9 @@ macOS、Linux、Android、iOS 的 AI 原生桥接尚未完成，不能把 Window
 - 只有 PNG、JPEG、GIF、WebP、BMP 图片允许内联预览；PDF、音频、文档、HTML、SVG、脚本和其他格式只能下载，服务端会强制 Content-Disposition: attachment 并附加沙箱 CSP。
 - 上传先写临时文件并校验，再登记数据库；读取/下载前核对文件大小和 SHA256，不匹配会拒绝返回。移除一个笔记的附件时，若该附件仍被其他笔记引用，只解除关联；只有最后一个关联被移除时才删除文件与记录。永久删除笔记会清理不再被任何笔记引用的附件元数据，并在数据库提交后删除对应文件；仍被其他笔记共享的附件保留，回收站软删除不触发清理。
 - 应用内备份会把数据库登记且存在的附件一起打包；如果数据库登记了缺失、损坏或哈希不符的附件，创建备份会报错。未登记在数据库中的附件文件不会被自动纳入备份，也没有后台任务自动清理它们；永久删除笔记只清理本次删除后不再被任何笔记引用的已登记附件。
+- 手动维护工具（源码运行，默认只读扫描）：`python -m app.v2.attachment_maintenance --database "%LOCALAPPDATA%\Hephaestus\hephaestus.db" --attachment-dir "%LOCALAPPDATA%\Hephaestus\attachments" scan`。输出区分 normal、unreferenced、missing、temporary、path_invalid、inaccessible、anomalous，并给出数量、字节数、原因和 cleanup_preview（含 confirmation_token）。扫描不创建目录或锁文件，也不移动/删除文件；请先退出或暂停会写库的程序，避免扫描遇到 database_locked。正式执行清理前先用临时数据库或副本验证流程；本工具未挂接桌面 UI，也未封装进 EXE。
+- 隔离清理：执行 `clean --confirm "<scan 输出的 confirmation_token>"` 需要精确确认。它在读闸门写锁与数据库独占 OS 文件锁内重新扫描，拒绝数据库仍引用、状态不明、最近临时文件或无法访问的对象，只用同卷 `os.rename` 把可清理文件移入 `%LOCALAPPDATA%\Hephaestus\attachment-maintenance\quarantine\<操作编号>\...`，不复制后删除、不覆盖；任何单项失败保留源文件并记录。隔离文件默认保留 30 天（HEPHAESTUS_ATTACHMENT_QUARANTINE_DAYS，1–3650），临时文件默认宽限期 24 小时（HEPHAESTUS_ATTACHMENT_TEMP_GRACE_SECONDS）。维护目录可用 HEPHAESTUS_ATTACHMENT_MAINTENANCE_DIR 覆盖，但不得位于附件根目录内部。
+- 异常恢复与永久清理：每次清理前的写前日志在 `attachment-maintenance\operations\<操作编号>.json`，操作记录追加到 `attachment-maintenance\history.jsonl`。`scan` 会显示 pending_operations 与 pending_recovery，存在未完成或无法读取的操作时 `clean` 会拒绝执行。`recover --confirm RECOVER` 恢复被中断的清理（移回隔离文件，操作变为 rolled_back）；`restore --operation-id <编号> --confirm RESTORE` 可恢复指定操作（终态操作为 restored）。若源文件与隔离文件同时存在、都缺失、校验不符或无法访问，会保留现场并标记 recovery_incomplete，修复后可再次运行恢复。`purge --confirm PURGE-EXPIRED` 仅在无待恢复/损坏记录时，永久删除终态操作中超过保留期且重新校验通过的隔离文件，删除后不可恢复；应用启动时绝不自动执行。日志只包含操作编号、相对路径、数量、大小、错误码和原因，不包含笔记正文或密钥。
 
 旧版/无界面方式（先完全退出 Hephaestus）：
 
