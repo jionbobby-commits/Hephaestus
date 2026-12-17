@@ -83,9 +83,10 @@ font-src 'self' data:; connect-src 'self'; worker-src 'none'
 - **与备份/恢复的关系**：备份按数据库中所有 `v2_attachments` 记录复制附件并校验路径/大小/SHA256；因此数据库中存在但文件缺失或哈希不符的附件（包括无笔记引用的孤立记录）会使备份明确失败。恢复会整体替换附件根目录，并在替换前校验备份中的全部附件。附件响应与备份逻辑不共享任何可写 URL 或下载缓存。
 - **已知边界**：传统笔记与 V2 附件接口都没有进程级认证，安全性依赖仅监听本机回环地址和单用户工作区；本机其他进程仍可直接读写数据库或附件目录。永久删除笔记时会删除不再被任何笔记引用的附件元数据，并在数据库提交后清理文件；仍被其他笔记共享的附件保留，回收站软删除不触发清理。2026-12-16 新增的附件存储维护工具可手动扫描并隔离清理未引用文件，但不会在应用启动时自动运行，也没有后台定时任务；没有将附件内容发送给 AI；提交后清理失败只留下未引用文件，可再用维护工具识别。上传正常结束路径会清理临时文件；进程异常中断留下的临时文件由维护工具按默认 24 小时宽限期识别。移动端 TypeScript DataPort 复用同一引用规则并要求注入 `AttachmentBlobStore`（`NodeAttachmentStore` 只是本地开发适配器），不提供原生壳或网络上传服务，也没有接入此维护工具。
 
-### 附件存储维护（Phase E 第三轮源码，2026-12-16）
+### 附件存储维护（Phase E 第三/四轮源码，2026-12-16 / 2026-12-17）
 
-- **范围与入口**：新增独立模块 app/v2/attachment_maintenance.py，可通过 `python -m app.v2.attachment_maintenance <scan|clean|recover|restore|purge>` 调用。它不会在应用或桌面启动时自动执行，不挂接 HTTP API、桌面 UI 或安装包入口，也不会自动删除用户文件。默认只执行只读扫描。
+- **范围与入口**：独立模块 app/v2/attachment_maintenance.py 可通过 `python -m app.v2.attachment_maintenance <scan|clean|recover|restore|purge>` 调用；Windows 桌面版通过「…」→「附件维护」使用同一维护逻辑，由 desktop/maintenance.py 暴露固定 pywebview js_api 方法（不接受路径参数）。它不会在应用或桌面启动时自动执行，不新增 HTTP API，Web 模式不提供该入口，也不会自动删除用户文件；默认只执行只读扫描，界面打开后需手动点击「只读扫描」。
+- **桌面确认与关闭**：隔离清理、恢复未完成操作、按编号恢复指定操作和到期隔离清理均需先明确风险说明，再输入 CLEAN、RECOVER、RESTORE 或 PURGE-EXPIRED；桥接层再次校验确认词与操作编号格式，clean 另校验 scan 输出的确认令牌，扫描结果过期会被拒绝。维护服务串行执行操作，前端不能调用任意本地文件接口；关闭窗口时桥接先标记关闭中、拒绝新操作并等待进行中的操作结束，避免中断写前日志、隔离或恢复流程。
 - **只读扫描与分类**：扫描用 SQLite `mode=ro` 和 `PRAGMA query_only=ON` 读取 v2_attachments 与新关联表 v2_note_attachments，不创建锁文件、维护目录或数据库文件，也不跟随符号链接/junction。结果区分 normal、unreferenced、missing、temporary、path_invalid、inaccessible、anomalous，并给出数量、字节数、相对路径、原因代码和说明；duplicate stored_name、大小或 SHA256 不符、特殊文件、扫描中变化的文件都列为异常，不会进入清理预览。不可访问目录下的记录归为 inaccessible，而不是 missing。
 - **可清理对象**：只有数据库无任何关联记录的真实普通文件（unreferenced），以及附件根目录顶层、文件名匹配 `.upload-<32 位小写十六进制>.tmp` 且早于临时文件宽限期（HEPHAESTUS_ATTACHMENT_TEMP_GRACE_SECONDS，默认 86400 秒）的临时文件（temporary）会进入清理预览。最近临时文件、缺失文件、路径异常、不可访问文件、异常/重复记录、仍有数据库关联的文件绝不会进入预览。清理令牌 `cleanup_preview.confirmation_token` 绑定当前候选的相对路径、大小、mtime_ns、原因及宽限期；执行时在独占锁内重新扫描，令牌不一致就拒绝。
 - **并发与移动**：`clean`、`recover`、`restore`、`purge` 先获取进程内 database_gate.write，再获取数据库独占 OS 文件锁（与备份/恢复采用相同先后顺序）；迁移期间其他遵循同一锁协议的 Hephaestus 会话/备份会被阻塞。扫描本身不加锁，遇到并发写或独占锁可能返回 database_locked 并中止。清理仅用同卷 `os.rename` 把源文件移入附件根目录之外的隔离区，不复制后删除、不覆盖已有目标；跨卷、锁、权限或任何访问失败都保留源文件并逐项记录原因。路径必须经 attachment_store 规范化与根目录 containment 校验；不安全的隔离目标会按单项失败处理，不会删除或覆盖源文件。
@@ -99,7 +100,7 @@ font-src 'self' data:; connect-src 'self'; worker-src 'none'
 - 没有多用户、权限、审计日志或远程访问控制。
 - CSP 仍允许内联样式和 HTTPS 图片，不能防御恶意样式或远程图片追踪。
 - 没有代码签名；Windows SmartScreen 可能提示未知发布者，请核对 Release 的 SHA256。
-- Phase E 附件管理第一、二轮增量及 2026-12-16 第三轮附件存储维护工具仅完成源码与静态检查（py_compile/git diff --check），尚未运行自动化/专项/回归/tsc/安装包测试，也未进入 V2.0.2-rc.1 候选包；不要把该源码状态当作已验证发布能力，本工具尚未对真实用户库或真实附件执行过。
+- Phase E 附件管理第一至四轮增量（含 2026-12-16 手动维护工具与 2026-12-17 Windows 桌面「附件维护」UI/桥接）仅完成源码与静态检查（py_compile、node --check、git diff --check）；本轮尚未运行自动化/专项/回归/tsc/UI/安装包测试，也未进入 V2.0.2-rc.1 候选包。不要把该源码状态当作已验证发布能力；维护工具未对真实用户库或真实附件执行过。
 - 未在干净 Windows 虚拟机、真实缺少 WebView2 的机器或断网/磁盘写满的物理机上完成全部验收；相关限制在阶段报告中如实记录。
 
 ## 2026-12-03 复核

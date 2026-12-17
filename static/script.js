@@ -1324,6 +1324,7 @@ $('#moreBtn').onclick = e => UI.menu(e.currentTarget, [
   { label: '导入 Markdown 文件', icon: 'upload', onClick: () => $('#mdInput').click() },
   { label: '标签管理', icon: 'tag', onClick: openTagManager },
   { label: '备份与恢复', icon: 'download', onClick: openBackupManager },
+  { label: '附件维护', icon: 'paperclip', onClick: openAttachmentMaintenance },
   '-',
   { label: '清空回收站', icon: 'trash', onClick: async () => {
     const c = D.notes.filter(n => n.trashed).length; if (!c) return UI.toast('回收站是空的');
@@ -1563,6 +1564,525 @@ const openBackupManager = async () => {
     }
   });
   await refresh();
+};
+
+/* ===================== Attachment maintenance (desktop only) ===================== */
+const MT_CATEGORY_LABELS = {
+  normal: '正常附件', unreferenced: '孤儿文件', missing: '缺失文件', temporary: '临时文件',
+  path_invalid: '路径异常', inaccessible: '无法访问', anomalous: '异常文件',
+};
+const MT_CATEGORY_ORDER = ['normal', 'unreferenced', 'missing', 'temporary', 'anomalous', 'path_invalid', 'inaccessible'];
+const MT_STATE_LABELS = {
+  in_progress: '进行中', restoring: '恢复中', recovery_incomplete: '恢复未完成',
+  completed: '已完成', completed_with_failures: '部分失败', rolled_back: '已回滚',
+  restored: '已恢复', unreadable: '记录无法读取',
+};
+const MT_HISTORY_LABELS = {
+  cleanup: '隔离清理', recover: '恢复未完成操作', restore: '恢复指定操作',
+  purge: '清理到期隔离', unknown: '未知操作',
+};
+const MT_RESULT_LABELS = {
+  completed: '完成', nothing_to_clean: '没有可清理项', nothing_to_recover: '没有待恢复操作',
+  nothing_to_purge: '没有到期隔离文件', partial_failure: '部分失败', failed: '失败',
+  restored: '已恢复', recovery_incomplete: '恢复未完成',
+};
+const mtCount = value => Number(value) || 0;
+const mtTime = value => value ? backupTime(value) : '—';
+const maintenanceErrorText = error => {
+  if (typeof error === 'string' && error) return error;
+  return (error && typeof error.message === 'string' && error.message) ? error.message : '桌面桥接调用失败。';
+};
+const waitForDesktopBridge = async () => {
+  if (window.pywebview && window.pywebview.api) return window.pywebview.api;
+  await new Promise(resolve => {
+    let timer = null;
+    const done = () => {
+      if (timer) clearTimeout(timer);
+      window.removeEventListener('pywebviewready', done);
+      resolve();
+    };
+    window.addEventListener('pywebviewready', done);
+    timer = setTimeout(done, 4000);
+  });
+  return window.pywebview && window.pywebview.api ? window.pywebview.api : null;
+};
+const maintenanceCall = async (method, ...args) => {
+  const api = await waitForDesktopBridge();
+  if (!api || typeof api[method] !== 'function') {
+    throw new Error('桌面桥接不可用。请通过 Windows 桌面应用打开，并稍后重试。');
+  }
+  const result = await api[method](...args);
+  if (!result || typeof result !== 'object') throw new Error('桌面桥接返回了无效结果。');
+  if (!result.ok) {
+    const detail = result.error && typeof result.error === 'object' ? result.error : {};
+    const error = new Error(typeof detail.message === 'string' && detail.message ? detail.message : '附件维护操作未能完成。');
+    error.code = typeof detail.code === 'string' ? detail.code : 'maintenance_failed';
+    throw error;
+  }
+  return result;
+};
+const maintenanceFailureHtml = (failures, limit) => {
+  if (!Array.isArray(failures) || !failures.length) return '';
+  const max = limit || 5;
+  const rows = failures.slice(0, max).map(item => {
+    if (typeof item === 'string') return '<li>' + esc(item) + '</li>';
+    if (!item || typeof item !== 'object') return '';
+    const reason = item.reason || item.failure_reason || item.message || item.reason_code || '未说明原因';
+    const where = item.relative_path || item.operation_id || '';
+    const code = item.reason_code || item.failure_code || '';
+    return '<li>' + (where ? '<span class="maintenance-mono">' + esc(String(where)) + '</span>：' : '') +
+      esc(String(reason)) + (code ? '（' + esc(String(code)) + '）' : '') + '</li>';
+  }).join('');
+  if (!rows) return '';
+  return '<ul class="maintenance-failures">' + rows + '</ul>' +
+    (failures.length > max ? '<p class="maintenance-hint">仅显示前 ' + max + ' 项，共 ' + failures.length + ' 项。</p>' : '');
+};
+const maintenanceExtractFailures = result => {
+  const rows = [];
+  const append = item => {
+    if (typeof item === 'string') { rows.push({ reason: item }); return; }
+    if (!item || typeof item !== 'object') return;
+    rows.push({
+      reason: item.reason || item.failure_reason || item.message || item.reason_code || '未说明原因',
+      relative_path: item.relative_path || '',
+      operation_id: item.operation_id || '',
+      reason_code: item.reason_code || item.failure_code || '',
+    });
+  };
+  ['failures', 'errors'].forEach(key => {
+    if (result && Array.isArray(result[key])) result[key].slice(0, 10).forEach(append);
+  });
+  if (result && Array.isArray(result.operations)) {
+    result.operations.slice(0, 10).forEach(operation => {
+      if (operation && Array.isArray(operation.failures)) operation.failures.slice(0, 10).forEach(append);
+    });
+  }
+  return rows.slice(0, 10);
+};
+const askMaintenanceWord = (title, message, word, okLabel) => new Promise(resolve => {
+  let done = false;
+  const finish = value => { if (!done) { done = true; resolve(value); } };
+  const confirmModal = UI.modal({
+    title,
+    body: '<p>' + esc(message) + '</p><label class="field">请输入 <b>' + esc(word) + '</b> 确认<input id="mtConfirmInput" type="text" autocomplete="off" spellcheck="false"></label>',
+    onClose: () => finish(false),
+    actions: [
+      { label: '取消' },
+      { label: okLabel, kind: 'danger', onClick: () => {
+        const input = $('#mtConfirmInput', confirmModal.el);
+        if (!input || input.value.trim() !== word) {
+          if (input) { input.setAttribute('aria-invalid', 'true'); input.focus(); }
+          return false;
+        }
+        finish(true);
+      } },
+    ],
+  });
+});
+const maintenanceOverviewHtml = overview => {
+  if (!overview) {
+    return '<section class="maintenance-section"><h3>存储信息</h3><p class="maintenance-hint">无法读取维护信息，请点击“刷新状态”重试。</p></section>';
+  }
+  const q = overview.quarantine || {};
+  const rows = [
+    ['数据库', overview.database, true],
+    ['附件目录', overview.attachment_root, true],
+    ['维护目录', overview.maintenance_dir, true],
+    ['隔离区', overview.quarantine_dir, true],
+    ['附件目录状态', overview.attachment_root_exists ? '已存在' : '不存在（只读扫描会报告缺失，不会自动创建）', false],
+    ['临时文件宽限期', String(overview.temp_grace_seconds) + ' 秒', false],
+    ['隔离保留期', String(overview.quarantine_retention_days) + ' 天', false],
+  ].map(row => '<div><span>' + esc(row[0]) + '</span>' +
+    (row[2] ? '<code>' + esc(String(row[1] || '未知')) + '</code>' : '<span>' + esc(String(row[1] || '未知')) + '</span>') + '</div>').join('');
+  return '<section class="maintenance-section"><h3>存储信息</h3><div class="maintenance-info">' + rows + '</div>' +
+    '<p class="maintenance-hint">隔离区当前保存 ' + mtCount(q.total_files) + ' 个文件（' + backupSize(q.total_bytes) + '），其中到期可清理 ' +
+    mtCount(q.expired_files) + ' 个文件（' + backupSize(q.expired_bytes) + '）。</p></section>';
+};
+const maintenanceSummaryHtml = scan => {
+  if (!scan) {
+    return '<section class="maintenance-section"><h3>只读扫描</h3><p class="maintenance-hint">尚未执行只读扫描。点击“只读扫描”查看附件存储状态，扫描不会修改数据库或文件。</p></section>';
+  }
+  const summary = scan.summary || {};
+  const categories = summary.categories || {};
+  const cards = MT_CATEGORY_ORDER.map(key => {
+    const category = categories[key] || {};
+    return '<div class="maintenance-card"><span>' + esc(MT_CATEGORY_LABELS[key] || key) + '</span><b>' + mtCount(category.count) + ' 个</b><small>' + backupSize(category.bytes) + '</small></div>';
+  }).join('');
+  const issues = Array.isArray(scan.issues) ? scan.issues : [];
+  const issueRows = issues.slice(0, 200).map(issue => {
+    const size = issue.size === null || issue.size === undefined ? '' : '大小：' + backupSize(issue.size);
+    const expected = issue.expected_size === null || issue.expected_size === undefined ? '' : '期望大小：' + backupSize(issue.expected_size);
+    const ids = Array.isArray(issue.attachment_ids) && issue.attachment_ids.length
+      ? '附件记录：' + issue.attachment_ids.slice(0, 3).join('、') + (issue.attachment_ids.length > 3 ? ' 等' : '') : '';
+    const meta = [size, expected, ids].filter(Boolean).join(' · ');
+    return '<div class="maintenance-item"><div class="maintenance-item-main"><b>' +
+      esc((MT_CATEGORY_LABELS[issue.category] || issue.category || '异常')) + ' · ' + esc(issue.relative_path || '(无路径)') + '</b>' +
+      '<span>' + esc(issue.reason || issue.reason_code || '未说明原因') + '</span>' +
+      (meta ? '<span class="maintenance-meta">' + esc(meta) + '</span>' : '') + '</div></div>';
+  }).join('');
+  const issuesBlock = '<h4>异常项目与原因（' + issues.length + '）</h4>' +
+    (issues.length
+      ? '<div class="maintenance-list">' + issueRows + '</div>' + (issues.length > 200 ? '<p class="maintenance-hint">仅显示前 200 项，共 ' + issues.length + ' 项。</p>' : '')
+      : '<p class="maintenance-hint">未发现异常项目。</p>');
+  const preview = scan.cleanup_preview || {};
+  const eligible = Array.isArray(preview.eligible) ? preview.eligible : [];
+  const previewRows = eligible.slice(0, 100).map(item => '<div class="maintenance-item"><div class="maintenance-item-main"><b>' +
+    esc(item.relative_path || '(无路径)') + '</b><span>' + esc(item.reason || item.reason_code || '可清理') + '</span>' +
+    '<span class="maintenance-meta">大小：' + backupSize(item.size) + '</span></div></div>').join('');
+  const pending = Boolean(scan.pending_recovery);
+  const cleanDisabled = pending || mtCount(preview.eligible_count) === 0 || !preview.confirmation_token;
+  const previewBlock = '<h4>清理预览</h4><p class="maintenance-hint">可清理候选：' + mtCount(preview.eligible_count) + ' 个文件（' + backupSize(preview.eligible_bytes) + '）。候选仅包含无数据库记录的孤儿文件和超过宽限期的临时文件。</p>' +
+    (previewRows
+      ? '<div class="maintenance-list">' + previewRows + '</div>' + (eligible.length > 100 ? '<p class="maintenance-hint">仅显示前 100 项，共 ' + eligible.length + ' 项。</p>' : '')
+      : '<p class="maintenance-hint">没有可清理的孤儿文件或到期临时文件。</p>') +
+    '<div class="maintenance-toolbar"><button class="btn danger" data-mt="clean" ' + (cleanDisabled ? 'disabled' : '') + '>隔离可清理文件…</button></div>' +
+    '<p class="maintenance-hint">隔离只会把文件移入隔离区，不会直接永久删除。点击后需要再次确认并输入 CLEAN；执行前会在数据库写入闸门和独占锁内重新扫描并校验本次扫描的确认令牌，若状态已变化将拒绝执行，请重新扫描。</p>';
+  return '<section class="maintenance-section"><h3>只读扫描</h3>' +
+    '<p class="maintenance-hint">扫描时间：' + esc(mtTime(scan.scanned_at)) + ' · 数据库附件记录：' + mtCount(summary.records) +
+    ' · 扫描文件：' + mtCount(summary.files) + ' · 占用：' + backupSize(summary.bytes) + '</p>' +
+    '<div class="maintenance-grid">' + cards + '</div>' + issuesBlock + previewBlock +
+    (pending ? '<p class="maintenance-hint maintenance-warn">存在未完成的维护操作，恢复前不会执行隔离清理。</p>' : '') +
+    '</section>';
+};
+const maintenanceActionsHtml = state => {
+  const overview = state.overview || {};
+  const scan = state.scan || {};
+  const q = overview.quarantine || scan.quarantine || {};
+  const overviewPending = Array.isArray(overview.pending_operations) ? overview.pending_operations.length : 0;
+  const scanPending = Array.isArray(scan.pending_operations) ? scan.pending_operations.length : 0;
+  const pendingCount = Math.max(overviewPending, scanPending);
+  const hasPending = Boolean(overview.pending_recovery || scan.pending_recovery || pendingCount > 0);
+  const expiredFiles = mtCount(q.expired_files);
+  const busy = Boolean(state.busy);
+  return '<section class="maintenance-section"><h3>维护操作</h3>' +
+    '<p class="maintenance-hint">所有维护操作仅在 Windows 桌面应用内通过本机桥接执行，不会自动清理。操作前会重新读取状态，执行时保留数据库写入闸门与独占锁；失败或中断时保留现场和维护日志。</p>' +
+    '<div class="maintenance-toolbar">' +
+    '<button class="btn" data-mt="recover" ' + (busy || !hasPending ? 'disabled' : '') + '>恢复未完成操作…</button>' +
+    '<button class="btn danger" data-mt="purge" ' + (busy || hasPending || expiredFiles === 0 ? 'disabled' : '') + '>清理到期隔离文件…</button>' +
+    '</div>' +
+    '<p class="maintenance-hint">待恢复操作：' + pendingCount + ' 个；隔离区到期可清理文件：' + expiredFiles + ' 个（' + backupSize(q.expired_bytes) + '）。到期清理会永久删除隔离区内超过保留期的文件且无法撤销，需要输入 PURGE-EXPIRED。</p>' +
+    (hasPending ? '<p class="maintenance-hint maintenance-warn">检测到未完成或无法读取的维护操作，请先恢复；在恢复前不能执行隔离清理或到期隔离清理。</p>' : '') +
+    '</section>';
+};
+const maintenanceOperationsHtml = state => {
+  const overview = state.overview || {};
+  const operations = Array.isArray(overview.operations) ? overview.operations : [];
+  const busy = Boolean(state.busy);
+  const rows = operations.map(operation => {
+    const id = String(operation.operation_id || '');
+    const stateLabel = MT_STATE_LABELS[operation.state] || operation.state || '未知状态';
+    const stateClass = operation.state === 'completed' || operation.state === 'restored' || operation.state === 'rolled_back'
+      ? 'ok' : ((operation.state === 'in_progress' || operation.state === 'restoring') ? 'warn' : 'bad');
+    const meta = [
+      '创建：' + mtTime(operation.created_at), '更新：' + mtTime(operation.updated_at),
+      '隔离到期：' + mtTime(operation.quarantine_until),
+      '目标 ' + mtCount(operation.target_count) + ' · 隔离中 ' + mtCount(operation.quarantined_count) +
+      ' · 已恢复 ' + mtCount(operation.restored_count) + ' · 已删除 ' + mtCount(operation.deleted_count) +
+      ' · 失败 ' + mtCount(operation.failed_count),
+    ].join(' · ');
+    const failures = maintenanceFailureHtml((operation.failure_reasons || []).map(reason => ({ reason })), 5);
+    const button = operation.can_restore
+      ? '<button class="btn" data-mt="restore" data-op="' + esc(id) + '" ' + (busy ? 'disabled' : '') + '>恢复此操作…</button>' : '';
+    return '<div class="maintenance-item"><div class="maintenance-item-main"><b>操作 ' + esc(id) +
+      ' <span class="maintenance-badge ' + stateClass + '">' + esc(stateLabel) + '</span></b>' +
+      '<span class="maintenance-meta">' + esc(meta) + '</span>' + failures + '</div>' +
+      (button ? '<div class="maintenance-item-actions">' + button + '</div>' : '') + '</div>';
+  }).join('');
+  const manual = '<div class="maintenance-manual"><label class="field"><span>按操作编号恢复</span>' +
+    '<input id="mtRestoreId" type="text" autocomplete="off" spellcheck="false" placeholder="输入操作编号"></label>' +
+    '<button class="btn" data-mt="restore-input" ' + (busy ? 'disabled' : '') + '>恢复指定操作…</button></div>';
+  return '<section class="maintenance-section"><h3>维护操作记录</h3>' +
+    (overview.operations_truncated ? '<p class="maintenance-hint">仅显示最近 ' + operations.length + ' 条，共 ' + mtCount(overview.operations_total) + ' 条。</p>' : '') +
+    (operations.length ? '<div class="maintenance-list">' + rows + '</div>' : '<p class="maintenance-hint">暂无维护操作记录。</p>') +
+    manual + '<p class="maintenance-hint">恢复会把该操作已隔离的文件按记录的原始路径移回；已完成的操作恢复后会标记为已恢复，不会重复恢复。输入 RESTORE 确认。</p></section>';
+};
+const maintenanceHistoryHtml = overview => {
+  const history = overview && Array.isArray(overview.history) ? overview.history : [];
+  const issues = overview && Array.isArray(overview.history_issues) ? overview.history_issues : [];
+  const rows = history.map(item => {
+    const action = MT_HISTORY_LABELS[item.action] || item.action || '未知操作';
+    const ids = Array.isArray(item.operation_ids) && item.operation_ids.length
+      ? ' · 操作：' + item.operation_ids.map(id => esc(String(id))).join('、') : '';
+    const failures = maintenanceFailureHtml(item.failures, 3);
+    return '<div class="maintenance-item"><div class="maintenance-item-main"><b>' + esc(action) + ' · ' +
+      esc(MT_RESULT_LABELS[item.result] || item.result || '未知结果') + '</b>' +
+      '<span class="maintenance-meta">' + esc(mtTime(item.timestamp)) + ' · 目标 ' + mtCount(item.target_count) +
+      ' · 失败 ' + mtCount(item.failure_count) + ' · 待恢复：' + (item.pending_recovery ? '是' : '否') + ids + '</span>' +
+      failures + '</div></div>';
+  }).join('');
+  return '<section class="maintenance-section"><h3>维护操作历史</h3>' +
+    (issues.length ? '<p class="maintenance-hint maintenance-warn">' + issues.map(esc).join(' ') + '</p>' : '') +
+    (rows ? '<div class="maintenance-list">' + rows + '</div>' : '<p class="maintenance-hint">暂无维护操作历史。</p>') +
+    ((overview && overview.history_truncated) ? '<p class="maintenance-hint">仅显示最近 ' + history.length + ' 条历史记录。</p>' : '') +
+    '</section>';
+};
+const maintenanceDialogHtml = state => {
+  const toolbar = '<div class="maintenance-toolbar">' +
+    '<button class="btn primary" data-mt="scan" ' + (state.busy ? 'disabled' : '') + '>只读扫描</button>' +
+    '<button class="btn" data-mt="refresh" ' + (state.busy ? 'disabled' : '') + '>刷新状态</button>' +
+    '<span class="maintenance-hint">只读扫描不会修改数据库或文件；所有维护操作不会自动执行。</span></div>';
+  const status = '<div id="mtStatus" class="maintenance-status ' + (state.statusKind || '') + '" role="status" aria-live="polite">' + esc(state.status || '') + '</div>';
+  const result = state.resultItems && state.resultItems.length
+    ? '<div class="maintenance-result"><b>' + esc(state.resultTitle || '最近一次操作失败项') + '</b>' + maintenanceFailureHtml(state.resultItems, 10) + '</div>' : '';
+  return toolbar + status + result + maintenanceOverviewHtml(state.overview) + maintenanceSummaryHtml(state.scan) +
+    maintenanceActionsHtml(state) + maintenanceOperationsHtml(state) + maintenanceHistoryHtml(state.overview);
+};
+const openAttachmentMaintenance = async () => {
+  if (document.documentElement.dataset.desktop !== '1') {
+    UI.modal({
+      title: '附件维护',
+      body: '<p>附件维护仅在 Windows 桌面应用中可用。</p><p class="maintenance-hint">它通过本机桌面桥接读取附件存储并执行维护，不会通过网页 HTTP 接口暴露本地文件操作。Web 模式不会触发扫描、清理或恢复。</p>',
+      actions: [{ label: '关闭' }],
+    });
+    return;
+  }
+  const state = { overview: null, scan: null, busy: false, status: '正在读取维护信息…', statusKind: '', resultItems: [], resultTitle: '', closed: false };
+  const modal = UI.modal({
+    title: '附件维护',
+    body: '<div class="maintenance-root"></div>',
+    actions: [{ label: '关闭' }],
+    onClose: () => { state.closed = true; },
+  });
+  const root = $('.maintenance-root', modal.el);
+  const render = () => { if (!state.closed && root) root.innerHTML = maintenanceDialogHtml(state); };
+  const setStatus = (text, kind) => { state.status = text; state.statusKind = kind || ''; render(); };
+  const refreshOverview = async initial => {
+    if (state.busy) return;
+    state.busy = true;
+    state.status = initial ? '正在读取维护信息…' : '正在刷新维护状态…';
+    state.statusKind = '';
+    state.resultItems = [];
+    state.resultTitle = '';
+    render();
+    try {
+      const res = await maintenanceCall('attachment_maintenance_overview');
+      state.overview = res.overview || null;
+      state.status = initial ? '已读取基本信息。点击“只读扫描”查看附件存储状态。' : '维护状态已刷新。';
+      state.statusKind = '';
+    } catch (error) {
+      state.status = (initial ? '读取维护信息失败：' : '刷新维护状态失败：') + maintenanceErrorText(error);
+      state.statusKind = 'error';
+    }
+    state.busy = false;
+    render();
+  };
+  const scanNow = async () => {
+    if (state.busy) return;
+    state.busy = true;
+    state.scan = null;
+    state.status = '正在只读扫描附件存储，请不要关闭窗口…';
+    state.statusKind = '';
+    state.resultItems = [];
+    state.resultTitle = '';
+    render();
+    try {
+      const res = await maintenanceCall('attachment_maintenance_scan');
+      state.scan = res.scan || null;
+      try {
+        const overviewRes = await maintenanceCall('attachment_maintenance_overview');
+        state.overview = overviewRes.overview || state.overview;
+      } catch (overviewError) {
+        // 扫描结果仍然有效；仅基础状态刷新失败，稍后可手动刷新。
+      }
+      const summary = state.scan && state.scan.summary ? state.scan.summary : {};
+      const preview = state.scan && state.scan.cleanup_preview ? state.scan.cleanup_preview : {};
+      state.status = '只读扫描完成：数据库附件记录 ' + mtCount(summary.records) + ' 个，文件 ' + mtCount(summary.files) +
+        ' 个，可清理候选 ' + mtCount(preview.eligible_count) + ' 个。扫描未修改任何文件。';
+      state.statusKind = 'ok';
+    } catch (error) {
+      state.scan = null;
+      state.status = '只读扫描失败：' + maintenanceErrorText(error);
+      state.statusKind = 'error';
+    }
+    state.busy = false;
+    render();
+  };
+  const runAction = async (label, startMessage, call, format) => {
+    state.busy = true;
+    state.scan = null;
+    state.resultItems = [];
+    state.resultTitle = '';
+    state.status = startMessage;
+    state.statusKind = '';
+    render();
+    let result = null, failureText = '', succeeded = false;
+    try {
+      result = await call();
+      succeeded = true;
+    } catch (error) {
+      failureText = maintenanceErrorText(error);
+    }
+    let overviewNote = '';
+    try {
+      const overviewRes = await maintenanceCall('attachment_maintenance_overview');
+      state.overview = overviewRes.overview || null;
+    } catch (overviewError) {
+      overviewNote = '（刷新维护状态失败：' + maintenanceErrorText(overviewError) + '）';
+    }
+    if (succeeded) {
+      const info = format ? format(result) : { text: label + '完成。', kind: 'ok' };
+      const failures = maintenanceExtractFailures(result);
+      state.resultItems = failures;
+      state.resultTitle = label + '失败项';
+      const hasFailure = failures.length > 0 || info.kind === 'error';
+      state.status = info.text + ' 请重新执行只读扫描查看最新状态。' +
+        (hasFailure && info.kind !== 'error' ? ' 存在失败项，请查看原因并保留现场。' : '') + overviewNote;
+      state.statusKind = (hasFailure || overviewNote) ? 'error' : (info.kind || 'ok');
+    } else {
+      state.status = label + '失败：' + failureText + ' 请查看下方维护记录与日志，保留现场。' + overviewNote;
+      state.statusKind = 'error';
+    }
+    state.busy = false;
+    render();
+    if (state.closed) {
+      if (state.statusKind === 'error') UI.toast(state.status);
+      else UI.toast('附件维护操作完成');
+    }
+  };
+  const handleMaintenanceAction = async (action, button) => {
+    if (action === 'refresh') { await refreshOverview(false); return; }
+    if (action === 'scan') { await scanNow(); return; }
+    if (state.busy) return;
+    if (action === 'clean') {
+      const preview = state.scan && state.scan.cleanup_preview ? state.scan.cleanup_preview : null;
+      const token = preview && preview.confirmation_token;
+      const pending = Boolean((state.overview && state.overview.pending_recovery) || (state.scan && state.scan.pending_recovery));
+      if (pending) { setStatus('存在未完成的维护操作，请先恢复后再隔离清理。', 'error'); return; }
+      if (!token || mtCount(preview.eligible_count) === 0) { setStatus('请先执行只读扫描，并确认存在可清理候选。', 'error'); return; }
+      const count = mtCount(preview.eligible_count);
+      const bytes = preview.eligible_bytes;
+      const retention = (state.overview && state.overview.quarantine_retention_days) || (state.scan && state.scan.quarantine_retention_days) || '?';
+      const ok = await UI.confirmBox(
+        '隔离孤儿文件',
+        '即将把清理预览中的 ' + count + ' 个文件（' + backupSize(bytes) + '）移入隔离区，不会立即永久删除。隔离文件默认保留 ' + retention + ' 天，可在维护操作记录中恢复。执行前会在数据库写入闸门和独占锁内重新扫描，并校验本次扫描的确认令牌；若状态已变化将拒绝执行。是否继续？',
+        '继续',
+        'danger'
+      );
+      if (!ok) return;
+      const wordOk = await askMaintenanceWord('再次确认隔离清理', '请输入 CLEAN，确认把上述 ' + count + ' 个可清理文件移入隔离区。', 'CLEAN', '确认隔离');
+      if (!wordOk) return;
+      await runAction('隔离清理', '正在隔离可清理文件，请不要关闭窗口…',
+        () => maintenanceCall('attachment_maintenance_clean', token, 'CLEAN'),
+        result => {
+          if (!result || result.status === 'nothing_to_clean') return { text: '隔离清理未发现可清理文件（可能状态已变化）。', kind: 'ok' };
+          const failures = Array.isArray(result.failures) ? result.failures.length : 0;
+          const done = result.status === 'completed' && failures === 0 && !result.pending_recovery;
+          return {
+            text: (done ? '隔离清理完成' : '隔离清理部分完成') + '：已隔离 ' + mtCount(result.quarantined_count) + ' 个文件（' + backupSize(result.quarantined_bytes) + '）。操作编号：' +
+              (result.operation_id || '未知') + '；隔离到期时间：' + mtTime(result.quarantine_until) + (failures ? '；失败 ' + failures + ' 项' : '') + '。',
+            kind: done ? 'ok' : 'error',
+          };
+        });
+      return;
+    }
+    if (action === 'recover') {
+      const pending = Boolean((state.overview && state.overview.pending_recovery) || (state.scan && state.scan.pending_recovery));
+      if (!pending) { setStatus('没有待恢复的未完成维护操作。', ''); return; }
+      const ok = await UI.confirmBox(
+        '恢复未完成操作',
+        '将重新读取附件维护日志，并尝试恢复中断的隔离清理操作，把已移入隔离区的文件移回原位置。执行时会持有数据库写入闸门与独占锁；失败会保留现场并显示原因。是否继续？',
+        '继续',
+        'primary'
+      );
+      if (!ok) return;
+      const wordOk = await askMaintenanceWord('再次确认恢复', '请输入 RECOVER，确认恢复未完成的附件维护操作。', 'RECOVER', '确认恢复');
+      if (!wordOk) return;
+      await runAction('恢复未完成操作', '正在恢复未完成操作，请不要关闭窗口…',
+        () => maintenanceCall('attachment_maintenance_recover', 'RECOVER'),
+        result => {
+          const status = result && result.status;
+          if (status === 'nothing_to_recover') return { text: '没有待恢复的未完成维护操作。', kind: 'ok' };
+          const errors = result && Array.isArray(result.errors) ? result.errors.length : 0;
+          const count = result && Array.isArray(result.operations) ? result.operations.length : 0;
+          const done = status === 'completed' && errors === 0 && !(result && result.pending_recovery);
+          return {
+            text: (done ? '恢复未完成操作完成' : '恢复未完成操作未全部完成') + '：处理 ' + count + ' 个操作' +
+              (errors ? '，错误 ' + errors + ' 项' : '') + (result && result.pending_recovery ? '，仍有待恢复操作' : '') + '。',
+            kind: done ? 'ok' : 'error',
+          };
+        });
+      return;
+    }
+    if (action === 'restore' || action === 'restore-input') {
+      let operationId = action === 'restore' ? (button.dataset.op || '') : '';
+      if (action === 'restore-input') {
+        const input = $('#mtRestoreId', root);
+        operationId = input ? input.value.trim() : '';
+      }
+      if (!/^[0-9A-Za-z_-]{1,80}$/.test(operationId)) {
+        setStatus('操作编号格式无效。请输入维护操作记录中的操作编号。', 'error');
+        return;
+      }
+      const ok = await UI.confirmBox(
+        '恢复指定操作',
+        '将把操作 ' + operationId + ' 隔离的文件移回原位置（恢复后会标记为已恢复，不能再次重复恢复）。执行时会重新读取维护日志并持有数据库写入闸门与独占锁；若原位置已有文件或校验失败，将保留现场并显示原因。是否继续？',
+        '继续',
+        'primary'
+      );
+      if (!ok) return;
+      const wordOk = await askMaintenanceWord('再次确认恢复', '请输入 RESTORE，确认恢复操作 ' + operationId + ' 的隔离文件。', 'RESTORE', '确认恢复');
+      if (!wordOk) return;
+      await runAction('恢复指定操作', '正在恢复操作 ' + operationId + ' 的隔离文件，请不要关闭窗口…',
+        () => maintenanceCall('attachment_maintenance_restore', operationId, 'RESTORE'),
+        result => {
+          const failures = result && Array.isArray(result.failures) ? result.failures.length : 0;
+          const done = result && (result.status === 'restored' || result.status === 'rolled_back') && failures === 0 && !result.pending_recovery;
+          return {
+            text: (done ? '恢复指定操作完成' : '恢复指定操作未全部完成') + '：操作 ' + operationId +
+              (result && result.mode ? '（' + (MT_STATE_LABELS[result.mode] || result.mode) + '）' : '') +
+              (failures ? '，失败 ' + failures + ' 项' : '') + '。',
+            kind: done ? 'ok' : 'error',
+          };
+        });
+      return;
+    }
+    if (action === 'purge') {
+      const overview = state.overview || {};
+      const q = overview.quarantine || {};
+      const pending = Boolean(overview.pending_recovery || (state.scan && state.scan.pending_recovery));
+      if (pending) { setStatus('存在待恢复的维护操作，请先恢复后再清理到期隔离文件。', 'error'); return; }
+      const count = mtCount(q.expired_files);
+      if (count === 0) { setStatus('当前没有到期的隔离文件可清理。', ''); return; }
+      const bytes = q.expired_bytes;
+      const ok = await UI.confirmBox(
+        '清理到期隔离文件',
+        '将永久删除隔离区中已超过保留期的 ' + count + ' 个文件（' + backupSize(bytes) + '），删除后无法恢复。执行前会校验隔离文件并重新读取维护日志；存在未完成操作、无法读取的记录、路径异常或校验不符时会停止或保留该文件。是否继续？',
+        '继续',
+        'danger'
+      );
+      if (!ok) return;
+      const wordOk = await askMaintenanceWord('再次确认永久删除', '请输入 PURGE-EXPIRED，确认永久删除已到期的隔离文件。', 'PURGE-EXPIRED', '确认清理');
+      if (!wordOk) return;
+      await runAction('清理到期隔离文件', '正在清理到期隔离文件，请不要关闭窗口…',
+        () => maintenanceCall('attachment_maintenance_purge', 'PURGE-EXPIRED'),
+        result => {
+          const status = result && result.status;
+          if (status === 'nothing_to_purge') return { text: '没有到期的隔离文件可清理（状态可能已变化）。', kind: 'ok' };
+          const failures = result && Array.isArray(result.failures) ? result.failures.length : 0;
+          const done = status === 'completed' && failures === 0;
+          return {
+            text: (done ? '到期隔离文件清理完成' : '到期隔离文件清理未全部完成') + '：已永久删除 ' +
+              mtCount(result && result.deleted_count) + ' 个文件（' + backupSize(result && result.deleted_bytes) + '）' +
+              (failures ? '，失败 ' + failures + ' 项' : '') + '。',
+            kind: done ? 'ok' : 'error',
+          };
+        });
+      return;
+    }
+  };
+  root.addEventListener('click', event => {
+    const button = event.target.closest('[data-mt]');
+    if (!button || button.disabled) return;
+    handleMaintenanceAction(button.dataset.mt, button).catch(error => {
+      state.busy = false;
+      state.status = '附件维护操作失败：' + maintenanceErrorText(error);
+      state.statusKind = 'error';
+      state.resultItems = [];
+      state.resultTitle = '';
+      render();
+    });
+  });
+  await refreshOverview(true);
 };
 
 document.addEventListener('keydown', e => {

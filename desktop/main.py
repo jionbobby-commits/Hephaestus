@@ -29,6 +29,7 @@ from urllib.parse import urlsplit
 from desktop import __version__
 from desktop.dialogs import show_error, show_info
 from desktop.legacy import LegacyImportError, auto_import_legacy, import_database
+from desktop.maintenance import AttachmentMaintenanceService
 from desktop.paths import AppPaths, resolve_paths
 from desktop.server import BackendServer, BackendStartError, health_url, watch_backend
 from desktop.single_instance import SingleInstance
@@ -131,11 +132,38 @@ def ensure_capability_token() -> str:
 class DesktopBridge:
     """Minimal pywebview bridge for the trusted local page."""
 
-    def __init__(self, token: str) -> None:
+    def __init__(
+        self,
+        token: str,
+        maintenance_service: AttachmentMaintenanceService | None = None,
+    ) -> None:
         self._token = token
+        self._maintenance = (
+            maintenance_service
+            if maintenance_service is not None
+            else AttachmentMaintenanceService()
+        )
 
     def capability_token(self) -> str:
         return self._token
+
+    def attachment_maintenance_overview(self) -> dict:
+        return self._maintenance.overview()
+
+    def attachment_maintenance_scan(self) -> dict:
+        return self._maintenance.scan()
+
+    def attachment_maintenance_clean(self, confirm_token: str, confirm_word: str) -> dict:
+        return self._maintenance.clean(confirm_token, confirm_word)
+
+    def attachment_maintenance_recover(self, confirm_word: str) -> dict:
+        return self._maintenance.recover(confirm_word)
+
+    def attachment_maintenance_restore(self, operation_id: str, confirm_word: str) -> dict:
+        return self._maintenance.restore(operation_id, confirm_word)
+
+    def attachment_maintenance_purge(self, confirm_word: str) -> dict:
+        return self._maintenance.purge(confirm_word)
 
     def open_external(self, url: str) -> bool:
         """Open an http(s) link in the user's browser, never inside the app."""
@@ -331,6 +359,7 @@ def run_window(args: argparse.Namespace) -> int:
 
     backend = BackendServer(port=args.port, startup_timeout=args.startup_timeout)
     window = None
+    maintenance_service: AttachmentMaintenanceService | None = None
     watch_stop = threading.Event()
     try:
         prepare_environment(paths, import_db=args.import_db)
@@ -345,10 +374,14 @@ def run_window(args: argparse.Namespace) -> int:
             return 1
 
         page_url = f"{url}?desktop=1"
+        maintenance_service = AttachmentMaintenanceService()
         window = webview.create_window(
             "Hephaestus",
             page_url,
-            js_api=DesktopBridge(os.environ["HEPHAESTUS_AI_TOKEN"]),
+            js_api=DesktopBridge(
+                os.environ["HEPHAESTUS_AI_TOKEN"],
+                maintenance_service,
+            ),
             width=1280,
             height=820,
             min_size=(960, 600),
@@ -366,7 +399,10 @@ def run_window(args: argparse.Namespace) -> int:
         closing_state = {"flushing": False}
 
         def flush_state_and_close() -> None:
-            """在工作线程里触发前端 pagehide 并等待写入完成，避免阻塞 WinForms 消息循环。"""
+            """在工作线程里等待维护操作、触发前端保存再关闭，避免阻塞 WinForms 消息循环。"""
+            # 先等待已开始的附件维护操作结束，避免独占数据库锁阻塞最后一次状态保存，
+            # 也避免窗口销毁中断写前日志、隔离或恢复流程。
+            maintenance_service.wait_until_idle()
             try:
                 window.evaluate_js("window.dispatchEvent(new Event('pagehide'))")
             except Exception:  # noqa: BLE001 - 窗口可能已经被用户关闭
@@ -383,7 +419,9 @@ def run_window(args: argparse.Namespace) -> int:
             if closing_state["flushing"]:
                 return True
             closing_state["flushing"] = True
-            # 关闭流程开始后立即停止健康巡检，避免服务正在优雅退出时误弹“后端异常”。
+            # 关闭流程开始后立即停止健康巡检，并拒绝新的附件维护操作；
+            # 已启动的操作由后台关闭线程等待结束后再销毁窗口。
+            maintenance_service.begin_shutdown()
             watch_stop.set()
             LOGGER.info("收到窗口关闭事件，等待前端状态写入后停止本地服务")
             threading.Thread(
@@ -420,6 +458,9 @@ def run_window(args: argparse.Namespace) -> int:
         return 1
     finally:
         watch_stop.set()
+        if maintenance_service is not None:
+            maintenance_service.begin_shutdown()
+            maintenance_service.wait_until_idle()
         backend.stop()
         if window is not None:
             try:

@@ -300,3 +300,48 @@ kbd{font:12px var(--font);padding:2px 8px;border-radius:6px;background:var(--sur
 .att-preview-meta{font-size:12px;color:var(--muted);text-align:center;word-break:break-word}
 .att-preview-error{padding:24px 12px;font-size:13px;color:var(--danger);text-align:center}
 @media (max-width:520px){.attachments-head{align-items:flex-start}.att-item{align-items:flex-start}.att-actions{flex-wrap:wrap;justify-content:flex-end}.att-name{white-space:normal;word-break:break-word}.att-meta{white-space:normal}}
+
+/* ===== Attachment maintenance (V2.0.2 desktop) ===== */
+.modal:has(.maintenance-root){width:min(920px,100%)}
+.maintenance-root{display:flex;flex-direction:column;gap:var(--s4);min-width:0}
+.maintenance-section{display:flex;flex-direction:column;gap:var(--s3);padding:var(--s4);border:1px solid var(--border);border-radius:var(--r-m);background:var(--surface-2)}
+.maintenance-section h3{font-size:13.5px;color:var(--text)}
+.maintenance-section h4{font-size:12.5px;color:var(--text-2);margin-top:4px}
+.maintenance-toolbar{display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap}
+.maintenance-toolbar .btn{height:34px;padding:0 14px;font-size:12.5px}
+.maintenance-toolbar .btn.primary{height:34px}
+.maintenance-toolbar .btn:disabled{opacity:.45;cursor:not-allowed}
+.maintenance-status{font-size:12.5px;line-height:1.55;color:var(--text-2);word-break:break-word}
+.maintenance-status.ok{color:var(--primary)}
+.maintenance-status.error{color:var(--danger)}
+.maintenance-hint{font-size:12px;line-height:1.55;color:var(--muted);margin:0;word-break:break-word}
+.maintenance-warn{color:var(--star)}
+.maintenance-info{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:8px 18px}
+.maintenance-info>div{display:flex;align-items:baseline;gap:10px;min-width:0;font-size:12px;color:var(--text-2)}
+.maintenance-info span:first-child{flex:none;color:var(--muted)}
+.maintenance-info code{font-family:var(--mono,monospace);font-size:11.5px;color:var(--text-2);word-break:break-all}
+.maintenance-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:8px}
+.maintenance-card{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--r-m);background:var(--surface)}
+.maintenance-card span{font-size:11.5px;color:var(--muted)}
+.maintenance-card b{font-size:16px;color:var(--text)}
+.maintenance-card small{font-size:11px;color:var(--muted)}
+.maintenance-list{display:flex;flex-direction:column;gap:6px;max-height:260px;overflow:auto;padding-right:2px}
+.maintenance-item{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--s3);padding:9px 12px;border:1px solid var(--border);border-radius:var(--r-m);background:var(--surface)}
+.maintenance-item-main{display:flex;flex-direction:column;gap:3px;min-width:0}
+.maintenance-item-main b{font-size:12.5px;color:var(--text);word-break:break-word}
+.maintenance-item-main>span{font-size:11.5px;color:var(--muted);word-break:break-word}
+.maintenance-meta{font-size:11px!important;line-height:1.5}
+.maintenance-mono{font-family:var(--mono,monospace);font-size:11px}
+.maintenance-badge{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font-size:10.5px;font-weight:600}
+.maintenance-badge.ok{color:var(--primary);background:var(--tint)}
+.maintenance-badge.warn{color:var(--star);background:rgba(242,176,30,.14)}
+.maintenance-badge.bad{color:var(--danger);background:rgba(229,96,96,.13)}
+.maintenance-failures{margin:4px 0 0;padding-left:18px;font-size:11.5px;line-height:1.55;color:var(--danger);word-break:break-word}
+.maintenance-item-actions{flex:none}
+.maintenance-item-actions .btn{height:30px;padding:0 10px;font-size:11.5px}
+.maintenance-manual{display:flex;align-items:flex-end;gap:var(--s2);flex-wrap:wrap}
+.maintenance-manual .field{flex:1;min-width:200px}
+.maintenance-manual .btn{height:36px;font-size:12.5px}
+.maintenance-result{padding:10px 12px;border:1px solid rgba(229,96,96,.35);border-radius:var(--r-m);background:rgba(229,96,96,.06)}
+.maintenance-result>b{font-size:12.5px;color:var(--danger)}
+@media (max-width:600px){.maintenance-info{grid-template-columns:1fr}.maintenance-item{flex-direction:column}.maintenance-manual .btn{width:100%}}
