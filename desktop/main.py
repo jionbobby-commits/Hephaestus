@@ -150,6 +150,9 @@ class DesktopBridge:
     def attachment_maintenance_overview(self) -> dict:
         return self._maintenance.overview()
 
+    def attachment_maintenance_job_status(self, job_id: str | None = None) -> dict:
+        return self._maintenance.status(job_id)
+
     def attachment_maintenance_scan(self) -> dict:
         return self._maintenance.scan()
 
