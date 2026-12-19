@@ -48,6 +48,10 @@ _JOB_RECORD_VERSION = 1
 _JOB_RECORD_FILE_NAME = "job-state.json"
 _JOB_RECORD_MAX_BYTES = 512 * 1024
 _JOB_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+_JOB_RECORD_TEMP_RE = re.compile(r"^[.]job-state[.]json[.][0-9a-f]{32}[.]tmp$")
+_JOB_RECORD_TEMP_STALE_SECONDS = 24 * 60 * 60
+_JOB_RECORD_TEMP_ITEM_LIMIT = 50
+_JOB_RECORD_TEMP_ISSUE_LIMIT = 20
 _ACTION_LABELS = {
     "scan": "只读扫描",
     "clean": "隔离清理",
@@ -267,6 +271,143 @@ def _operation_summary(record: object) -> dict[str, Any]:
     }
 
 
+def _utc_timestamp_iso(timestamp: float) -> str:
+    try:
+        return (
+            datetime.fromtimestamp(timestamp, tz=timezone.utc)
+            .isoformat(timespec="seconds")
+            .replace("+00:00", "Z")
+        )
+    except (OverflowError, OSError, ValueError):
+        return ""
+
+
+def _inspect_job_state_temp_files(
+    config: Any,
+    *,
+    now: float | None = None,
+) -> dict[str, Any]:
+    """Read-only metadata check for our own atomic-write leftovers.
+
+    Matching is deliberately limited to the exact temporary name produced by
+    _atomic_write_job_record. File contents are never opened or parsed, and
+    nothing is created, removed, renamed or moved.
+    """
+    checked_at = time.time() if now is None else now
+    directory = config.maintenance_dir
+    result: dict[str, Any] = {
+        "available": False,
+        "directory_exists": False,
+        "threshold_seconds": _JOB_RECORD_TEMP_STALE_SECONDS,
+        "inspected_at": _utc_timestamp_iso(checked_at),
+        "total_count": 0,
+        "total_bytes": 0,
+        "stale_count": 0,
+        "stale_bytes": 0,
+        "recent_count": 0,
+        "recent_bytes": 0,
+        "uncertain_count": 0,
+        "uncertain_bytes": 0,
+        "abnormal_count": 0,
+        "items": [],
+        "issues": [],
+        "truncated": False,
+        "issues_truncated": False,
+    }
+    try:
+        directory_info = os.lstat(directory)
+    except FileNotFoundError:
+        return result
+    except OSError:
+        result["issues"].append("无法读取维护目录元数据，未执行任务状态临时文件诊断。")
+        return result
+    result["directory_exists"] = True
+    if stat.S_ISLNK(directory_info.st_mode) or not stat.S_ISDIR(directory_info.st_mode):
+        result["issues"].append("维护目录不是真实目录（可能是符号链接或其他文件），已跳过诊断。")
+        return result
+    try:
+        with os.scandir(directory) as entries:
+            names = sorted(
+                entry.name
+                for entry in entries
+                if _JOB_RECORD_TEMP_RE.fullmatch(entry.name)
+            )
+    except OSError:
+        result["issues"].append("无法读取维护目录，未执行任务状态临时文件诊断。")
+        return result
+    result["available"] = True
+    issues: list[str] = []
+    issues_truncated = False
+
+    def add_issue(message: str) -> None:
+        nonlocal issues_truncated
+        if len(issues) < _JOB_RECORD_TEMP_ISSUE_LIMIT:
+            issues.append(message)
+        else:
+            issues_truncated = True
+
+    all_items: list[dict[str, Any]] = []
+    for name in names:
+        path = directory / name
+        try:
+            info = os.lstat(path)
+        except OSError:
+            result["abnormal_count"] += 1
+            add_issue(name + "：无法读取文件元数据，未作判断。")
+            continue
+        if stat.S_ISLNK(info.st_mode):
+            result["abnormal_count"] += 1
+            add_issue(name + "：是符号链接，已拒绝跟随，未读取元数据或内容。")
+            continue
+        if not stat.S_ISREG(info.st_mode):
+            result["abnormal_count"] += 1
+            add_issue(name + "：不是普通文件，已跳过，未读取内容。")
+            continue
+        size = max(0, int(info.st_size))
+        modified_at = float(info.st_mtime)
+        age = checked_at - modified_at
+        modified_iso = _utc_timestamp_iso(modified_at)
+        if not modified_iso or age < 0:
+            state = "uncertain"
+        elif age > _JOB_RECORD_TEMP_STALE_SECONDS:
+            state = "stale"
+        else:
+            state = "recent"
+        result["total_count"] += 1
+        result["total_bytes"] += size
+        if state == "stale":
+            result["stale_count"] += 1
+            result["stale_bytes"] += size
+        elif state == "recent":
+            result["recent_count"] += 1
+            result["recent_bytes"] += size
+        else:
+            result["uncertain_count"] += 1
+            result["uncertain_bytes"] += size
+        all_items.append(
+            {
+                "name": name,
+                "size": size,
+                "modified_at": modified_iso,
+                "age_seconds": int(age),
+                "state": state,
+            }
+        )
+    order = {"stale": 0, "uncertain": 1, "recent": 2}
+    all_items.sort(
+        key=lambda item: (
+            order.get(str(item.get("state")), 3),
+            1 if item.get("modified_at") == "" else 0,
+            str(item.get("name", "")),
+        )
+    )
+    result["truncated"] = len(all_items) > _JOB_RECORD_TEMP_ITEM_LIMIT
+    result["items"] = all_items[:_JOB_RECORD_TEMP_ITEM_LIMIT]
+    result["issues"] = issues
+    result["issues_truncated"] = issues_truncated
+    return result
+
+
 def _build_overview() -> dict[str, Any]:
     config = maintenance.resolve_maintenance_config()
     records, unreadable = maintenance._load_operation_records(config.operations_dir)
@@ -288,6 +429,7 @@ def _build_overview() -> dict[str, Any]:
         config.history_file,
         _HISTORY_LIMIT,
     )
+    job_state_temp_files = _inspect_job_state_temp_files(config)
     return {
         "database": str(config.database),
         "attachment_root": str(config.attachment_root),
@@ -306,6 +448,7 @@ def _build_overview() -> dict[str, Any]:
         "history": history,
         "history_issues": history_issues,
         "history_truncated": history_truncated,
+        "job_state_temp_files": job_state_temp_files,
     }
 
 

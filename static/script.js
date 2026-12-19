@@ -1679,6 +1679,55 @@ const askMaintenanceWord = (title, message, word, okLabel) => new Promise(resolv
     ],
   });
 });
+const maintenanceStateTempsHtml = temps => {
+  if (!temps || typeof temps !== 'object') {
+    return '<p class="maintenance-hint">任务状态临时文件诊断信息不可用。</p>';
+  }
+  const issues = Array.isArray(temps.issues) ? temps.issues : [];
+  const items = Array.isArray(temps.items) ? temps.items : [];
+  const issueBlock = issues.length
+    ? '<div class="maintenance-warn"><b>匹配项无法安全识别</b><ul class="maintenance-failures">' +
+      issues.map(item => '<li>' + esc(String(item)) + '</li>').join('') + '</ul>' +
+      (temps.issues_truncated ? '<p class="maintenance-hint">仅显示前 ' + issues.length + ' 项异常。</p>' : '') +
+      '</div>'
+    : '';
+  if (!temps.available) {
+    if (issues.length) {
+      return issueBlock + '<p class="maintenance-hint">未执行任务状态临时文件诊断，未对任何文件进行处理。</p>';
+    }
+    if (!temps.directory_exists) {
+      return '<p class="maintenance-hint">维护目录尚未创建；未发现可诊断的任务状态临时文件。</p>';
+    }
+    return '<p class="maintenance-hint">任务状态临时文件诊断暂不可用。</p>';
+  }
+  const threshold = mtNumber(temps.threshold_seconds);
+  const thresholdText = threshold === null ? '设定阈值'
+    : (threshold >= 3600 && threshold % 3600 === 0 ? (threshold / 3600) + ' 小时' : threshold + ' 秒');
+  const staleCount = mtCount(temps.stale_count);
+  const recent = mtCount(temps.recent_count);
+  const uncertain = mtCount(temps.uncertain_count);
+  let html = '<p class="maintenance-hint">任务状态临时文件（只读诊断）：普通文件 ' + mtCount(temps.total_count) +
+    ' 个（' + backupSize(temps.total_bytes) + '）；超过 ' + thresholdText + ' 待检查 ' + staleCount + ' 个（' + backupSize(temps.stale_bytes) + '）' +
+    (recent ? '；近期 ' + recent + ' 个（可能正在使用，不判定为残留）' : '') +
+    (uncertain ? '；修改时间无法确认 ' + uncertain + ' 个（不判定为残留）' : '') + '。</p>';
+  if (mtCount(temps.abnormal_count)) {
+    html += '<p class="maintenance-hint maintenance-warn">另有 ' + mtCount(temps.abnormal_count) +
+      ' 个匹配命名的非普通或不可读项，仅报告异常，不做处理。</p>';
+  }
+  html += issueBlock;
+  if (staleCount) {
+    const staleItems = items.filter(item => item && item.state === 'stale');
+    const rows = staleItems.slice(0, 5).map(item => '<li>' + esc(String(item.name || '')) +
+      '：大小 ' + backupSize(item.size) + '，修改时间 ' + esc(mtTime(item.modified_at)) + '（待检查）</li>').join('');
+    html += '<div class="maintenance-warn"><b>发现超过阈值的任务状态临时文件（待检查）</b>' +
+      (rows ? '<ul class="maintenance-failures">' + rows + '</ul>' : '') +
+      (staleCount > staleItems.length && rows ? '<p class="maintenance-hint">仅显示前 ' + Math.min(5, staleItems.length) + ' 项，共 ' + staleCount + ' 项待检查。</p>' : '') +
+      '<p class="maintenance-hint">这些文件不会被解析为任务记录，不会覆盖正式 job-state.json，也不能据此判断上一次任务成功或失败；诊断不会删除、移动或隔离它们，请人工检查维护目录。</p></div>';
+  }
+  if (temps.truncated) html += '<p class="maintenance-hint">临时文件列表已截断，仅保留前 ' + items.length + ' 项。</p>';
+  html += '<p class="maintenance-hint">仅识别名称符合 .job-state.json.&lt;32位小写十六进制&gt;.tmp 的普通文件；只读元数据，不读取文件内容。</p>';
+  return html;
+};
 const maintenanceOverviewHtml = (overview, jobActive, note) => {
   const noteHtml = note ? '<p class="maintenance-hint maintenance-warn">' + esc(note) + '</p>' : '';
   if (!overview) {
@@ -1699,6 +1748,7 @@ const maintenanceOverviewHtml = (overview, jobActive, note) => {
   return '<section class="maintenance-section"><h3>存储信息</h3>' + noteHtml + '<div class="maintenance-info">' + rows + '</div>' +
     '<p class="maintenance-hint">隔离区当前保存 ' + mtCount(q.total_files) + ' 个文件（' + backupSize(q.total_bytes) + '），其中到期可清理 ' +
     mtCount(q.expired_files) + ' 个文件（' + backupSize(q.expired_bytes) + '）。</p>' +
+    '<h4>任务状态临时文件诊断</h4>' + maintenanceStateTempsHtml(overview.job_state_temp_files) +
     (jobActive ? '<p class="maintenance-hint">任务执行期间显示的是最近一次读取的信息，任务完成后会自动刷新。</p>' : '') + '</section>';
 };
 const maintenanceSummaryHtml = (scan, locked, jobActive) => {
