@@ -1588,16 +1588,18 @@ const MT_RESULT_LABELS = {
 };
 const MT_JOB_ACTION_LABELS = {
   scan: '只读扫描', clean: '隔离清理', recover: '恢复未完成操作',
-  restore: '恢复指定操作', purge: '清理到期隔离文件',
+  restore: '恢复指定操作', purge: '清理到期隔离文件', unknown: '未知操作',
 };
 const MT_JOB_STATE_LABELS = {
   queued: '等待执行', running: '正在执行', succeeded: '操作成功',
   partial_failure: '部分失败', failed: '操作失败', waiting_recovery: '等待人工恢复',
+  interrupted: '上次任务异常中断',
 };
 const MT_JOB_STAGE_LABELS = {
   queued: '等待执行', scanning: '正在扫描', verifying: '正在校验', quarantining: '正在隔离',
   restoring: '正在恢复', purging: '正在清理到期文件', succeeded: '操作成功',
   partial_failure: '部分完成', failed: '操作失败', waiting_recovery: '等待人工恢复',
+  interrupted: '任务中断',
 };
 const mtCount = value => Number(value) || 0;
 const mtTime = value => value ? backupTime(value) : '—';
@@ -1606,7 +1608,7 @@ const mtCountLabel = value => { const number = mtNumber(value); return number ==
 const mtIsActiveJob = job => Boolean(job && (job.active === true || job.state === 'queued' || job.state === 'running'));
 const mtLocked = state => Boolean(state.starting || state.confirming || mtIsActiveJob(state.job));
 const mtJobStateClass = state => state === 'succeeded' ? 'ok' :
-  ((state === 'partial_failure' || state === 'failed' || state === 'waiting_recovery') ? 'bad' : 'warn');
+  ((state === 'partial_failure' || state === 'failed' || state === 'waiting_recovery' || state === 'interrupted') ? 'bad' : 'warn');
 const maintenanceErrorText = error => {
   if (typeof error === 'string' && error) return error;
   return (error && typeof error.message === 'string' && error.message) ? error.message : '桌面桥接调用失败。';
@@ -1704,7 +1706,7 @@ const maintenanceSummaryHtml = (scan, locked, jobActive) => {
     if (jobActive) {
       return '<section class="maintenance-section"><h3>只读扫描</h3><p class="maintenance-hint">后台任务正在执行，暂不显示旧的只读扫描结果；任务完成后会自动刷新或需要重新扫描。</p></section>';
     }
-    return '<section class="maintenance-section"><h3>只读扫描</h3><p class="maintenance-hint">尚未执行只读扫描。点击“只读扫描”查看附件存储状态，扫描不会修改数据库或文件。</p></section>';
+    return '<section class="maintenance-section"><h3>只读扫描</h3><p class="maintenance-hint">尚未在当前会话执行只读扫描。点击“只读扫描”查看附件存储状态，扫描不会修改数据库或文件；上次会话的扫描结果不会提供清理令牌，需要重新扫描。</p></section>';
   }
   const summary = scan.summary || {};
   const categories = summary.categories || {};
@@ -1829,10 +1831,14 @@ const maintenanceJobHtml = state => {
   const stateLabel = MT_JOB_STATE_LABELS[job.state] || job.state || '未知状态';
   const stageLabel = MT_JOB_STAGE_LABELS[job.stage] || job.stage || stateLabel;
   const stateClass = mtJobStateClass(job.state);
+  const unknownResult = Boolean(job.result_unknown) || job.state === 'interrupted';
+  const unknownBadge = unknownResult ? ' <span class="maintenance-badge warn">结果未知</span>' : '';
   const total = mtNumber(job.total_count);
   const processed = mtNumber(job.processed_count);
   let progress;
-  if (active) {
+  if (unknownResult) {
+    progress = '结果未知：不展示成功数量、已处理数量或进度百分比。';
+  } else if (active) {
     if (total !== null && processed !== null) {
       progress = '已处理 ' + processed + ' / 总数量 ' + total + ' 项（后端阶段状态）。';
     } else if (total !== null) {
@@ -1847,11 +1853,14 @@ const maintenanceJobHtml = state => {
   }
   const meta = [];
   if (job.created_at) meta.push('创建：' + mtTime(job.created_at));
+  if (job.updated_at) meta.push('更新：' + mtTime(job.updated_at));
   if (job.started_at) meta.push('开始：' + mtTime(job.started_at));
   if (job.finished_at) meta.push('结束：' + mtTime(job.finished_at));
   if (job.operation_id) meta.push('操作编号：' + job.operation_id);
+  if (job.previous_run) meta.push('来自上次运行记录');
   const details = [];
-  const result = job.result && typeof job.result === 'object' ? job.result : null;
+  const result = !unknownResult && job.result && typeof job.result === 'object' ? job.result : null;
+  const resultSummary = !unknownResult && !result && job.result_summary && typeof job.result_summary === 'object' ? job.result_summary : null;
   if (result) {
     if (job.action === 'scan') {
       const summary = result.summary || {};
@@ -1878,20 +1887,53 @@ const maintenanceJobHtml = state => {
       details.push('已永久删除 ' + mtCount(result.deleted_count) + ' 个文件');
       details.push('释放大小 ' + backupSize(result.deleted_bytes));
     }
+  } else if (resultSummary) {
+    const status = resultSummary.status || '';
+    if (job.action === 'scan') {
+      details.push('数据库附件记录 ' + mtCountLabel(resultSummary.records) + ' 个');
+      details.push('检查文件 ' + mtCountLabel(resultSummary.files) + ' 个');
+      if (mtNumber(resultSummary.bytes) !== null) details.push('占用 ' + backupSize(resultSummary.bytes));
+      details.push('可清理候选 ' + mtCountLabel(resultSummary.eligible_count) + ' 个');
+      if (mtNumber(resultSummary.eligible_bytes) !== null) details.push('候选占用 ' + backupSize(resultSummary.eligible_bytes));
+    } else if (job.action === 'clean') {
+      details.push('已隔离 ' + mtCountLabel(resultSummary.quarantined_count) + ' 个文件');
+      if (mtNumber(resultSummary.quarantined_bytes) !== null) details.push('隔离大小 ' + backupSize(resultSummary.quarantined_bytes));
+      if (resultSummary.quarantine_until) details.push('隔离到期：' + mtTime(resultSummary.quarantine_until));
+      if (status === 'nothing_to_clean') details.push('没有符合条件的可清理文件');
+    } else if (job.action === 'recover') {
+      details.push('处理操作 ' + mtCountLabel(resultSummary.operations_count) + ' 个');
+      details.push('错误 ' + mtCountLabel(resultSummary.error_count) + ' 项');
+    } else if (job.action === 'restore') {
+      if (resultSummary.mode) details.push('结果类型：' + (MT_STATE_LABELS[resultSummary.mode] || resultSummary.mode));
+      details.push('目标 ' + mtCountLabel(resultSummary.target_count) + ' 项');
+    } else if (job.action === 'purge') {
+      details.push('已永久删除 ' + mtCountLabel(resultSummary.deleted_count) + ' 个文件');
+      if (mtNumber(resultSummary.deleted_bytes) !== null) details.push('释放大小 ' + backupSize(resultSummary.deleted_bytes));
+    }
   }
+  const unknownNotice = unknownResult
+    ? '<div class="maintenance-warn"><b>' + (job.state === 'interrupted' ? '上次任务异常中断，结果未知' : '结果未知') + '</b>：' +
+      (job.state === 'interrupted'
+        ? '上一次附件维护任务可能在执行期间中断，未自动重新执行任何操作。'
+        : '该维护任务的最终结果无法确认，未自动重新执行任何操作。') +
+      '请先检查下方维护操作记录和维护操作历史，确认是否存在待恢复操作；如需继续，请手动只读扫描并重新确认当前状态。' +
+      (job.error && job.error.code === 'job_record_unreadable' ? '任务状态记录无法读取，详情见应用日志。' : '') +
+      '</div>'
+    : '';
   const failures = maintenanceFailureHtml(job.failures, 5);
   const pending = job.pending_recovery
     ? '<div class="maintenance-warn"><b>需要人工恢复</b>：仍有待恢复的附件维护操作。请先恢复并重新扫描，不要继续隔离清理或到期隔离清理。' +
       (active ? '' : '<div class="maintenance-toolbar"><button class="btn" data-mt="recover" ' + (mtLocked(state) ? 'disabled' : '') + '>恢复待处理操作…</button></div>') +
       '</div>'
     : '';
-  return '<section class="maintenance-section maintenance-job"><h3>后台任务 <span class="maintenance-badge ' + stateClass + '">' + esc(stateLabel) + '</span></h3>' +
+  return '<section class="maintenance-section maintenance-job"><h3>后台任务 <span class="maintenance-badge ' + stateClass + '">' + esc(stateLabel) + '</span>' + unknownBadge + '</h3>' +
     '<p class="maintenance-hint">动作：' + esc(actionLabel) + ' · 当前阶段：' + esc(stageLabel) + '</p>' +
     '<p class="maintenance-progress">' + esc(progress) + '</p>' +
+    unknownNotice +
     (meta.length ? '<p class="maintenance-meta">' + esc(meta.join(' · ')) + '</p>' : '') +
     (details.length ? '<p class="maintenance-hint">' + esc(details.join(' · ')) + '</p>' : '') +
     pending +
-    (failures ? '<h4>失败原因（' + mtCountLabel(job.failed_count) + ' 项）</h4>' + failures : '') +
+    (failures ? '<h4>' + (unknownResult ? '已记录的问题' : '失败原因（' + mtCountLabel(job.failed_count) + ' 项）') + '</h4>' + failures : '') +
     (active
       ? '<p class="maintenance-hint">任务由桌面后端在后台线程中执行；关闭此弹窗或刷新页面不会取消任务，再次打开可恢复显示。关闭应用时会等待任务结束，不会强制终止。</p>'
       : (job.state === 'waiting_recovery' ? '<p class="maintenance-hint maintenance-warn">状态为等待人工恢复：请查看失败原因并先处理待恢复操作。</p>' : '')) +
@@ -1942,11 +1984,19 @@ const openAttachmentMaintenance = async () => {
   const render = () => { if (!state.closed && root) root.innerHTML = maintenanceDialogHtml(state); };
   const setStatus = (text, kind) => { state.status = text; state.statusKind = kind || ''; render(); };
   const scanStatusText = job => {
-    const result = job.result || {};
-    const summary = result.summary || {};
-    const preview = result.cleanup_preview || {};
-    return (job.message || '只读扫描完成。') + ' 数据库附件记录 ' + mtCount(summary.records) +
-      ' 个，可清理候选 ' + mtCount(preview.eligible_count) + ' 个。';
+    const result = job.result && typeof job.result === 'object' ? job.result : null;
+    const summary = job.result_summary && typeof job.result_summary === 'object' ? job.result_summary : null;
+    if (result) {
+      const scanSummary = result.summary || {};
+      const preview = result.cleanup_preview || {};
+      return (job.message || '只读扫描完成。') + ' 数据库附件记录 ' + mtCountLabel(scanSummary.records) +
+        ' 个，可清理候选 ' + mtCountLabel(preview.eligible_count) + ' 个。';
+    }
+    if (summary) {
+      return (job.message || '只读扫描完成。') + ' 数据库附件记录 ' + mtCountLabel(summary.records) +
+        ' 个，可清理候选 ' + mtCountLabel(summary.eligible_count) + ' 个。';
+    }
+    return job.message || '只读扫描完成；请重新执行只读扫描查看当前存储详情。';
   };
   const applyTerminalState = job => {
     stopPolling();
@@ -1955,7 +2005,10 @@ const openAttachmentMaintenance = async () => {
     state.job = job;
     state.scan = (job && job.action === 'scan' && job.state === 'succeeded' && job.result) ? job.result : null;
     if (!job) return;
-    if (job.state === 'succeeded') {
+    if (job.result_unknown || job.state === 'interrupted') {
+      state.status = job.message || '维护任务最终结果未知；请检查维护日志和待恢复操作后重新扫描。';
+      state.statusKind = 'error';
+    } else if (job.state === 'succeeded') {
       state.status = job.action === 'scan' ? scanStatusText(job) : (job.message || '维护任务完成。');
       state.statusKind = 'ok';
     } else if (job.state === 'partial_failure') {

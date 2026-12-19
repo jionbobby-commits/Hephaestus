@@ -13,6 +13,7 @@ import copy
 import json
 import logging
 import os
+import re
 import stat
 import threading
 import time
@@ -41,7 +42,12 @@ _QUARANTINE_ACTIVE_STATES = frozenset({"in_progress", "restoring", "recovery_inc
 _HISTORY_ACTION_LABELS = frozenset({"cleanup", "recover", "restore", "purge"})
 
 _ACTIVE_JOB_STATES = frozenset({"queued", "running"})
-_TERMINAL_JOB_STATES = frozenset({"succeeded", "partial_failure", "failed", "waiting_recovery"})
+_TERMINAL_JOB_STATES = frozenset({"succeeded", "partial_failure", "failed", "waiting_recovery", "interrupted"})
+_JOB_RECORD_FORMAT = "hephaestus-attachment-maintenance-job"
+_JOB_RECORD_VERSION = 1
+_JOB_RECORD_FILE_NAME = "job-state.json"
+_JOB_RECORD_MAX_BYTES = 512 * 1024
+_JOB_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 _ACTION_LABELS = {
     "scan": "只读扫描",
     "clean": "隔离清理",
@@ -319,6 +325,7 @@ def _job_snapshot(job: dict[str, Any]) -> dict[str, Any]:
     error = job.get("error")
     failures = job.get("failures")
     result = job.get("result")
+    result_summary = job.get("result_summary")
     return {
         "job_id": job["job_id"],
         "action": job["action"],
@@ -327,6 +334,7 @@ def _job_snapshot(job: dict[str, Any]) -> dict[str, Any]:
         "message": job.get("message", ""),
         "created_at": job.get("created_at"),
         "started_at": job.get("started_at"),
+        "updated_at": job.get("updated_at"),
         "finished_at": job.get("finished_at"),
         "total_count": job.get("total_count"),
         "processed_count": job.get("processed_count"),
@@ -338,8 +346,272 @@ def _job_snapshot(job: dict[str, Any]) -> dict[str, Any]:
         "operation_id": job.get("operation_id"),
         "error": dict(error) if isinstance(error, dict) else None,
         "result": copy.deepcopy(result) if terminal and result is not None else None,
+        "result_summary": copy.deepcopy(result_summary) if isinstance(result_summary, dict) else None,
+        "result_unknown": bool(job.get("result_unknown")),
+        "previous_run": bool(job.get("previous_run")),
         "active": state in _ACTIVE_JOB_STATES,
     }
+
+
+_RESULT_SUMMARY_NUMERIC_FIELDS: dict[str, tuple[str, ...]] = {
+    "scan": ("records", "files", "bytes", "eligible_count", "eligible_bytes"),
+    "clean": ("quarantined_count", "quarantined_bytes", "target_count"),
+    "recover": ("operations_count", "error_count"),
+    "restore": ("target_count",),
+    "purge": ("deleted_count", "deleted_bytes"),
+}
+_RESULT_SUMMARY_TEXT_FIELDS: dict[str, tuple[str, ...]] = {
+    "scan": (),
+    "clean": ("status", "quarantine_until"),
+    "recover": ("status",),
+    "restore": ("status", "mode"),
+    "purge": ("status",),
+}
+
+
+def _sanitize_result_summary(action: object, raw: object) -> dict[str, Any] | None:
+    """Keep only small, display-safe final-result counts and status values."""
+    if not isinstance(action, str) or not isinstance(raw, dict):
+        return None
+    numeric_keys = _RESULT_SUMMARY_NUMERIC_FIELDS.get(action)
+    text_keys = _RESULT_SUMMARY_TEXT_FIELDS.get(action)
+    if numeric_keys is None or text_keys is None:
+        return None
+    summary: dict[str, Any] = {}
+    for key in numeric_keys:
+        value = _nonnegative_int(raw.get(key))
+        if value is not None:
+            summary[key] = value
+    for key in text_keys:
+        value = _text(raw.get(key), 60)
+        if value:
+            summary[key] = value
+    return summary or None
+
+
+def _result_summary_from_result(action: str, result: object) -> dict[str, Any] | None:
+    if not isinstance(result, dict):
+        return None
+    status = _text(result.get("status"), 60)
+    if action == "scan":
+        summary = result.get("summary") if isinstance(result.get("summary"), dict) else {}
+        preview = result.get("cleanup_preview") if isinstance(result.get("cleanup_preview"), dict) else {}
+        data = {
+            "records": summary.get("records"),
+            "files": summary.get("files"),
+            "bytes": summary.get("bytes"),
+            "eligible_count": preview.get("eligible_count"),
+            "eligible_bytes": preview.get("eligible_bytes"),
+        }
+    elif action == "clean":
+        targets = result.get("targets")
+        data = {
+            "status": status,
+            "quarantined_count": result.get("quarantined_count"),
+            "quarantined_bytes": result.get("quarantined_bytes"),
+            "target_count": len(targets) if isinstance(targets, list) else None,
+            "quarantine_until": result.get("quarantine_until"),
+        }
+    elif action == "recover":
+        operations = result.get("operations")
+        errors = result.get("errors")
+        data = {
+            "status": status,
+            "operations_count": len(operations) if isinstance(operations, list) else None,
+            "error_count": len(errors) if isinstance(errors, list) else None,
+        }
+    elif action == "restore":
+        targets = result.get("targets")
+        data = {
+            "status": status,
+            "mode": result.get("mode"),
+            "target_count": len(targets) if isinstance(targets, list) else None,
+        }
+    elif action == "purge":
+        data = {
+            "status": status,
+            "deleted_count": result.get("deleted_count"),
+            "deleted_bytes": result.get("deleted_bytes"),
+        }
+    else:
+        return None
+    return _sanitize_result_summary(action, data)
+
+
+def _job_record_time(value: object) -> str | None:
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str) or maintenance._parse_iso(value) is None:
+        raise ValueError("invalid job timestamp")
+    return _text(value, 40)
+
+
+def _job_record_error(value: object) -> dict[str, str] | None:
+    if not isinstance(value, dict):
+        return None
+    code = _text(value.get("code"), 80)
+    message = _text(value.get("message"))
+    if not code and not message:
+        return None
+    return {"code": code or "maintenance_failed", "message": message}
+
+
+def _job_record_payload(job: dict[str, Any]) -> dict[str, Any]:
+    action = job.get("action")
+    raw_operation_id = job.get("operation_id")
+    operation_id = (
+        raw_operation_id
+        if isinstance(raw_operation_id, str) and maintenance.OPERATION_ID_RE.fullmatch(raw_operation_id)
+        else None
+    )
+    return {
+        "format": _JOB_RECORD_FORMAT,
+        "version": _JOB_RECORD_VERSION,
+        "job_id": job.get("job_id"),
+        "operation": action,
+        "state": job.get("state"),
+        "stage": _text(job.get("stage"), 40),
+        "message": _text(job.get("message")),
+        "created_at": _text(job.get("created_at"), 40) or None,
+        "started_at": _text(job.get("started_at"), 40) or None,
+        "updated_at": _text(job.get("updated_at"), 40) or None,
+        "finished_at": _text(job.get("finished_at"), 40) or None,
+        "total_count": _nonnegative_int(job.get("total_count")),
+        "processed_count": _nonnegative_int(job.get("processed_count")),
+        "succeeded_count": _nonnegative_int(job.get("succeeded_count")),
+        "skipped_count": _nonnegative_int(job.get("skipped_count")),
+        "failed_count": _nonnegative_int(job.get("failed_count")),
+        "failures": _summarize_failures(job.get("failures")),
+        "pending_recovery": bool(job.get("pending_recovery")),
+        "operation_id": operation_id,
+        "error": _job_record_error(job.get("error")),
+        "result_summary": _sanitize_result_summary(action, job.get("result_summary")),
+        "result_unknown": bool(job.get("result_unknown")),
+        "interrupted_from": _text(job.get("interrupted_from"), 20) or None,
+    }
+
+
+def _job_from_record(record: object) -> dict[str, Any]:
+    if not isinstance(record, dict):
+        raise ValueError("invalid job record")
+    if record.get("format") != _JOB_RECORD_FORMAT or record.get("version") != _JOB_RECORD_VERSION:
+        raise ValueError("invalid job record format")
+    job_id = record.get("job_id")
+    if not isinstance(job_id, str) or not _JOB_ID_RE.fullmatch(job_id):
+        raise ValueError("invalid job id")
+    action = record.get("operation")
+    if not isinstance(action, str) or action not in _ACTION_LABELS:
+        raise ValueError("invalid job operation")
+    state = record.get("state")
+    if not isinstance(state, str) or (state not in _ACTIVE_JOB_STATES and state not in _TERMINAL_JOB_STATES):
+        raise ValueError("invalid job state")
+    raw_operation_id = record.get("operation_id")
+    operation_id = (
+        raw_operation_id
+        if isinstance(raw_operation_id, str) and maintenance.OPERATION_ID_RE.fullmatch(raw_operation_id)
+        else None
+    )
+    return {
+        "job_id": job_id,
+        "action": action,
+        "state": state,
+        "stage": _text(record.get("stage"), 40) or state,
+        "message": _text(record.get("message")),
+        "created_at": _job_record_time(record.get("created_at")),
+        "started_at": _job_record_time(record.get("started_at")),
+        "updated_at": _job_record_time(record.get("updated_at")),
+        "finished_at": _job_record_time(record.get("finished_at")),
+        "total_count": _nonnegative_int(record.get("total_count")),
+        "processed_count": _nonnegative_int(record.get("processed_count")),
+        "succeeded_count": _nonnegative_int(record.get("succeeded_count")),
+        "skipped_count": _nonnegative_int(record.get("skipped_count")),
+        "failed_count": _nonnegative_int(record.get("failed_count")),
+        "failures": _summarize_failures(record.get("failures")),
+        "pending_recovery": bool(record.get("pending_recovery")),
+        "operation_id": operation_id,
+        "error": _job_record_error(record.get("error")),
+        "result": None,
+        "result_summary": _sanitize_result_summary(action, record.get("result_summary")),
+        "result_unknown": bool(record.get("result_unknown")),
+        "request_key": None,
+        "previous_run": True,
+        "interrupted_from": _text(record.get("interrupted_from"), 20) or None,
+    }
+
+
+def _read_job_record(config: Any) -> tuple[dict[str, Any] | None, str | None]:
+    path = config.maintenance_dir / _JOB_RECORD_FILE_NAME
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return None, None
+    except OSError:
+        return None, "上一次附件维护任务记录无法读取，无法确认最终结果。"
+    if stat.S_ISLNK(info.st_mode):
+        return None, "上一次附件维护任务记录路径是符号链接，已拒绝读取。"
+    if not stat.S_ISREG(info.st_mode):
+        return None, "上一次附件维护任务记录不是普通文件，无法确认最终结果。"
+    if info.st_size > _JOB_RECORD_MAX_BYTES:
+        return None, "上一次附件维护任务记录超出大小限制，无法确认最终结果。"
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read(_JOB_RECORD_MAX_BYTES + 1)
+        if len(raw) > _JOB_RECORD_MAX_BYTES:
+            return None, "上一次附件维护任务记录超出大小限制，无法确认最终结果。"
+        record = json.loads(raw.decode("utf-8"))
+        return _job_from_record(record), None
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        LOGGER.warning("附件维护任务状态记录无法解析")
+        return None, "上一次附件维护任务记录已损坏或格式无效，无法确认最终结果。"
+
+
+def _atomic_write_job_record(config: Any, payload: dict[str, Any]) -> None:
+    directory = config.maintenance_dir
+    maintenance._ensure_real_directory(directory)
+    path = directory / _JOB_RECORD_FILE_NAME
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        info = None
+    except OSError as exc:
+        raise AttachmentMaintenanceError(
+            "job_record_unavailable",
+            "无法访问附件维护任务状态记录。",
+        ) from exc
+    if info is not None and (stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode)):
+        raise AttachmentMaintenanceError(
+            "job_record_invalid",
+            "附件维护任务状态记录路径不是普通文件，已拒绝覆盖。",
+        )
+    data = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+    if len(data) > _JOB_RECORD_MAX_BYTES:
+        raise AttachmentMaintenanceError(
+            "job_record_too_large",
+            "附件维护任务状态记录超出大小限制。",
+        )
+    temp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    replaced = False
+    try:
+        with open(temp, "xb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp, path)
+        replaced = True
+        maintenance._fsync_directory(directory)
+    except AttachmentMaintenanceError:
+        raise
+    except OSError as exc:
+        raise AttachmentMaintenanceError(
+            "job_record_write_failed",
+            "无法保存附件维护任务状态记录。",
+        ) from exc
+    finally:
+        if not replaced:
+            try:
+                temp.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def _job_failure_items(action: str, result: dict[str, Any]) -> list[Any]:
@@ -667,15 +939,135 @@ class AttachmentMaintenanceService:
     polling, while the backend job keeps running.  The close path calls
     begin_shutdown and wait_until_idle, so an in-flight maintenance operation is
     never cancelled or interrupted and the backend remains alive until the job has
-    finished.  Job state is in memory for the desktop process lifetime; durable
-    operation journals are still owned by app.v2.attachment_maintenance.
+    finished.  A small lifecycle record is persisted under the maintenance data
+    directory so a later process can recognize the previous run; durable operation
+    journals and maintenance locks are still owned by
+    app.v2.attachment_maintenance, and a task found active after a restart is
+    reported as interrupted and is never replayed automatically.
     """
 
     def __init__(self) -> None:
         self._condition = threading.Condition()
+        self._persist_lock = threading.Lock()
         self._closing = False
         self._action_lock = threading.Lock()
         self._job: dict[str, Any] | None = None
+        self._restore_previous_job()
+
+    def _persist_job_locked(self, job: dict[str, Any]) -> bool:
+        """Write the current job record.  Caller must hold self._condition."""
+        if self._job is not job:
+            return False
+        try:
+            with self._persist_lock:
+                config = maintenance.resolve_maintenance_config()
+                payload = _job_record_payload(job)
+                _atomic_write_job_record(config, payload)
+            return True
+        except AttachmentMaintenanceError as exc:
+            LOGGER.warning(
+                "附件维护任务状态记录写入失败 job_id=%s code=%s",
+                job.get("job_id"),
+                exc.code,
+            )
+        except Exception:  # noqa: BLE001 - persistence must never crash the worker
+            LOGGER.warning(
+                "附件维护任务状态记录写入异常 job_id=%s",
+                job.get("job_id"),
+                exc_info=True,
+            )
+        return False
+
+    def _install_startup_issue(self, issue: str) -> None:
+        now = _job_now()
+        pending = self._pending_recovery_exists()
+        job: dict[str, Any] = {
+            "job_id": uuid.uuid4().hex,
+            "action": "unknown",
+            "state": "interrupted",
+            "stage": "interrupted",
+            "message": (
+                f"{issue}未自动重新执行任何操作，请先检查附件维护日志和待恢复操作，"
+                "再重新扫描确认当前状态。"
+            ),
+            "created_at": now,
+            "started_at": None,
+            "updated_at": now,
+            "finished_at": None,
+            "total_count": None,
+            "processed_count": None,
+            "succeeded_count": None,
+            "skipped_count": None,
+            "failed_count": None,
+            "failures": [],
+            "pending_recovery": pending,
+            "operation_id": None,
+            "error": {"code": "job_record_unreadable", "message": issue},
+            "result": None,
+            "result_summary": None,
+            "result_unknown": True,
+            "request_key": None,
+            "previous_run": True,
+            "interrupted_from": None,
+        }
+        with self._condition:
+            self._job = job
+
+    def _restore_previous_job(self) -> None:
+        """Load the last lifecycle record without touching DB or attachment files."""
+        try:
+            config = maintenance.resolve_maintenance_config()
+        except Exception:  # noqa: BLE001 - startup must not fail on a bad data dir
+            LOGGER.warning("附件维护配置不可用，无法读取上一次任务状态记录", exc_info=True)
+            self._install_startup_issue("无法读取附件维护任务状态记录，无法确认上一次任务结果。")
+            return
+        try:
+            record, issue = _read_job_record(config)
+        except Exception:  # noqa: BLE001 - startup must not fail on an unreadable file
+            LOGGER.warning("读取附件维护任务状态记录异常", exc_info=True)
+            record, issue = None, "上一次附件维护任务记录无法读取，无法确认最终结果。"
+        if record is None:
+            if issue:
+                self._install_startup_issue(issue)
+            return
+        pending = self._pending_recovery_exists()
+        was_active = record.get("state") in _ACTIVE_JOB_STATES
+        with self._condition:
+            if was_active:
+                original = record.get("state")
+                record.update(
+                    state="interrupted",
+                    stage="interrupted",
+                    message=(
+                        "上一次附件维护任务在应用退出或系统重启期间中断，最终结果未知；"
+                        "未自动重新执行隔离、恢复或清理操作。请先检查附件维护日志和待恢复操作，"
+                        "再重新扫描确认当前状态。"
+                    ),
+                    updated_at=_job_now(),
+                    finished_at=None,
+                    pending_recovery=bool(record.get("pending_recovery") or pending),
+                    error={
+                        "code": "interrupted",
+                        "message": "上次任务在执行期间中断，未自动重放，最终结果未知。",
+                    },
+                    result=None,
+                    result_summary=None,
+                    result_unknown=True,
+                    previous_run=True,
+                    interrupted_from=original if original in _ACTIVE_JOB_STATES else None,
+                )
+            else:
+                record["pending_recovery"] = bool(record.get("pending_recovery") or pending)
+                record["previous_run"] = True
+            self._job = record
+            if was_active:
+                persisted = self._persist_job_locked(record)
+                LOGGER.info(
+                    "识别到上次附件维护任务中断 job_id=%s original_state=%s persisted=%s",
+                    record.get("job_id"),
+                    record.get("interrupted_from"),
+                    persisted,
+                )
 
     def begin_shutdown(self) -> None:
         with self._condition:
@@ -699,7 +1091,9 @@ class AttachmentMaintenanceService:
         with self._condition:
             if self._job is not job:
                 return
+            fields["updated_at"] = _job_now()
             job.update(fields)
+            self._persist_job_locked(job)
             self._condition.notify_all()
 
     def _pending_recovery_exists(self) -> bool:
@@ -762,14 +1156,16 @@ class AttachmentMaintenanceService:
                     "已有附件维护任务正在执行，请等待当前任务结束。",
                     job=snapshot,
                 )
+            created_at = _job_now()
             job: dict[str, Any] = {
                 "job_id": uuid.uuid4().hex,
                 "action": action,
                 "state": "queued",
                 "stage": "queued",
                 "message": "等待执行附件维护任务。",
-                "created_at": _job_now(),
+                "created_at": created_at,
                 "started_at": None,
+                "updated_at": created_at,
                 "finished_at": None,
                 "total_count": None,
                 "processed_count": None,
@@ -781,9 +1177,35 @@ class AttachmentMaintenanceService:
                 "operation_id": None,
                 "error": None,
                 "result": None,
+                "result_summary": None,
+                "result_unknown": False,
                 "request_key": request_key,
+                "previous_run": False,
+                "interrupted_from": None,
             }
             self._job = job
+            if not self._persist_job_locked(job):
+                message = "无法保存附件维护任务状态记录，任务未启动。"
+                finished = _job_now()
+                job.update(
+                    state="failed",
+                    stage="failed",
+                    message=message,
+                    updated_at=finished,
+                    finished_at=finished,
+                    failures=[{"reason_code": "job_record_failed", "reason": message}],
+                    error={"code": "job_record_failed", "message": message},
+                    result=None,
+                    result_summary=None,
+                    result_unknown=True,
+                )
+                self._persist_job_locked(job)
+                self._condition.notify_all()
+                return _error_response(
+                    "job_record_failed",
+                    message,
+                    job=_job_snapshot(job),
+                )
             thread = threading.Thread(
                 target=self._job_worker,
                 args=(job, operation),
@@ -794,14 +1216,19 @@ class AttachmentMaintenanceService:
                 thread.start()
             except RuntimeError:
                 message = "无法启动后台附件维护任务，请稍后重试。"
+                finished = _job_now()
                 job.update(
                     state="failed",
                     stage="failed",
                     message=message,
-                    finished_at=_job_now(),
+                    updated_at=finished,
+                    finished_at=finished,
                     error={"code": "maintenance_failed", "message": message},
                     failures=[{"reason_code": "maintenance_failed", "reason": message}],
+                    result_summary=None,
+                    result_unknown=False,
                 )
+                self._persist_job_locked(job)
                 self._condition.notify_all()
                 return _error_response(
                     "maintenance_failed",
@@ -820,10 +1247,13 @@ class AttachmentMaintenanceService:
                 if self._job is not job or job.get("state") not in _ACTIVE_JOB_STATES:
                     return
                 stage, message = _initial_stage(job["action"])
+                now = _job_now()
                 job["state"] = "running"
-                job["started_at"] = _job_now()
+                job["started_at"] = now
+                job["updated_at"] = now
                 job["stage"] = stage
                 job["message"] = message
+                self._persist_job_locked(job)
                 self._condition.notify_all()
             try:
                 result = operation(job)
@@ -876,23 +1306,17 @@ class AttachmentMaintenanceService:
                 self._finish_job_result(job, result)
             finally:
                 with self._condition:
-                    if self._job is job and job.get("state") in _ACTIVE_JOB_STATES:
-                        message = "附件维护任务未能正常结束，请重新扫描并查看当前状态。"
-                        job.update(
-                            state="failed",
-                            stage="failed",
-                            message=message,
-                            finished_at=_job_now(),
-                            processed_count=None,
-                            succeeded_count=None,
-                            skipped_count=None,
-                            failed_count=None,
-                            failures=[{"reason_code": "maintenance_failed", "reason": message}],
-                            pending_recovery=bool(job.get("pending_recovery")),
-                            error={"code": "maintenance_failed", "message": message},
-                            result=None,
-                        )
-                    self._condition.notify_all()
+                    still_active = self._job is job and job.get("state") in _ACTIVE_JOB_STATES
+                    pending = bool(job.get("pending_recovery"))
+                if still_active:
+                    message = "附件维护任务未能正常结束，请重新扫描并查看当前状态。"
+                    self._finish_job_error(
+                        job,
+                        "maintenance_failed",
+                        message,
+                        pending=pending,
+                        waiting=job["action"] != "scan" and pending,
+                    )
 
     def _finish_job_result(self, job: dict[str, Any], result: object) -> None:
         derived = _derive_job_result(job["action"], result)
@@ -919,6 +1343,11 @@ class AttachmentMaintenanceService:
                     else "附件维护操作未能完成，请查看失败原因并重新扫描。"
                 ),
             }
+        result_summary = _result_summary_from_result(job["action"], result)
+        result_unknown = bool(derived.get("unknown"))
+        pending_recovery = bool(derived["pending_recovery"])
+        operation_id = derived["operation_id"]
+        finished_at = _job_now()
         with self._condition:
             if self._job is not job:
                 return
@@ -926,28 +1355,69 @@ class AttachmentMaintenanceService:
                 state=state,
                 stage=state,
                 message=message,
-                finished_at=_job_now(),
+                updated_at=finished_at,
+                finished_at=finished_at,
                 total_count=derived["total_count"],
                 processed_count=derived["processed_count"],
                 succeeded_count=derived["succeeded_count"],
                 skipped_count=derived["skipped_count"],
                 failed_count=derived["failed_count"],
                 failures=_summarize_failures(derived["failures"]),
-                pending_recovery=bool(derived["pending_recovery"]),
-                operation_id=derived["operation_id"],
+                pending_recovery=pending_recovery,
+                operation_id=operation_id,
                 error=error,
                 result=result,
+                result_summary=result_summary,
+                result_unknown=result_unknown,
             )
+            persisted = self._persist_job_locked(job)
+            if not persisted:
+                unknown_message = (
+                    "任务已结束，但无法保存任务状态记录，无法确认最终结果；"
+                    "请先检查附件维护日志和当前存储状态，再重新扫描。"
+                )
+                failed_at = _job_now()
+                job.update(
+                    state="failed",
+                    stage="failed",
+                    message=unknown_message,
+                    updated_at=failed_at,
+                    finished_at=failed_at,
+                    total_count=None,
+                    processed_count=None,
+                    succeeded_count=None,
+                    skipped_count=None,
+                    failed_count=None,
+                    failures=[
+                        {"reason_code": "job_record_failed", "reason": unknown_message}
+                    ],
+                    pending_recovery=pending_recovery,
+                    operation_id=operation_id,
+                    error={"code": "job_record_failed", "message": unknown_message},
+                    result=None,
+                    result_summary=None,
+                    result_unknown=True,
+                )
+                self._persist_job_locked(job)
+                state = "failed"
+            final_state = job.get("state")
+            final_succeeded = job.get("succeeded_count")
+            final_skipped = job.get("skipped_count")
+            final_failed = job.get("failed_count")
+            final_pending = job.get("pending_recovery")
+            final_unknown = job.get("result_unknown")
+            final_error = job.get("error")
             self._condition.notify_all()
         LOGGER.info(
-            "附件维护任务完成 job_id=%s action=%s state=%s succeeded=%s skipped=%s failed=%s pending=%s",
+            "附件维护任务完成 job_id=%s action=%s state=%s succeeded=%s skipped=%s failed=%s pending=%s persisted=%s",
             job["job_id"],
             job["action"],
-            state,
-            derived["succeeded_count"],
-            derived["skipped_count"],
-            derived["failed_count"],
-            derived["pending_recovery"],
+            final_state,
+            final_succeeded,
+            final_skipped,
+            final_failed,
+            final_pending,
+            persisted,
         )
 
     def _finish_job_error(
@@ -963,6 +1433,9 @@ class AttachmentMaintenanceService:
         failure = _failure_summary({"reason_code": code, "reason": message}) or {
             "reason": message
         }
+        pending_recovery = bool(pending or waiting)
+        result_unknown = code == "maintenance_failed"
+        finished_at = _job_now()
         with self._condition:
             if self._job is not job:
                 return
@@ -970,23 +1443,52 @@ class AttachmentMaintenanceService:
                 state=state,
                 stage=state,
                 message=message,
-                finished_at=_job_now(),
+                updated_at=finished_at,
+                finished_at=finished_at,
                 processed_count=None,
                 succeeded_count=None,
                 skipped_count=None,
                 failed_count=None,
                 failures=[failure],
-                pending_recovery=bool(pending or waiting),
+                pending_recovery=pending_recovery,
                 error={"code": code, "message": message},
                 result=None,
+                result_summary=None,
+                result_unknown=result_unknown,
             )
+            persisted = self._persist_job_locked(job)
+            if not persisted:
+                unknown_message = (
+                    "任务已结束，但无法保存任务状态记录，无法确认最终结果；"
+                    "请先检查附件维护日志和当前存储状态，再重新扫描。"
+                )
+                failed_at = _job_now()
+                job.update(
+                    state="failed",
+                    stage="failed",
+                    message=unknown_message,
+                    updated_at=failed_at,
+                    finished_at=failed_at,
+                    failures=[
+                        {"reason_code": "job_record_failed", "reason": unknown_message}
+                    ],
+                    pending_recovery=pending_recovery,
+                    error={"code": "job_record_failed", "message": unknown_message},
+                    result=None,
+                    result_summary=None,
+                    result_unknown=True,
+                )
+                self._persist_job_locked(job)
+            final_state = job.get("state")
+            final_error = job.get("error")
             self._condition.notify_all()
         LOGGER.info(
-            "附件维护任务结束 job_id=%s action=%s state=%s code=%s",
+            "附件维护任务结束 job_id=%s action=%s state=%s code=%s persisted=%s",
             job["job_id"],
             job["action"],
-            state,
-            code,
+            final_state,
+            (final_error or {}).get("code") if isinstance(final_error, dict) else code,
+            persisted,
         )
 
     def _scan_operation(self, job: dict[str, Any]) -> dict[str, Any]:
