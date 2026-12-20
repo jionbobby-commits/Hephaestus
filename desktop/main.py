@@ -147,6 +147,31 @@ class DesktopBridge:
     def capability_token(self) -> str:
         return self._token
 
+    def export_notes(self, ids: list[str] | None = None, trashed: bool = False) -> dict:
+        """Save an export to the location selected in the native dialog."""
+        import shutil
+        import webview
+        from contextlib import contextmanager
+        from app.v2.db import get_v2_session
+        from app.v2.note_export import build_export
+
+        try:
+            selected = webview.windows[0].create_file_dialog(
+                webview.SAVE_DIALOG, save_filename="Hephaestus-Export.zip",
+                file_types=("ZIP archive (*.zip)",),
+            )
+            if not selected:
+                return {"status": "cancelled"}
+            destination = selected[0] if isinstance(selected, (tuple, list)) else selected
+            with contextmanager(get_v2_session)() as session:
+                archive, summary = build_export(session, ids=ids, trashed=trashed)
+            with archive, open(destination, "wb") as output:
+                shutil.copyfileobj(archive, output, 1024 * 1024)
+            return {"status": "complete", "location": str(destination), "summary": summary}
+        except Exception:
+            LOGGER.exception("Note export failed")
+            return {"status": "error", "message": "导出失败，请检查笔记和可用磁盘空间。"}
+
     def attachment_maintenance_overview(self) -> dict:
         return self._maintenance.overview()
 

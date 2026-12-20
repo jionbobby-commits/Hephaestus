@@ -7,7 +7,7 @@ the explicit migration command has been run.
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
@@ -39,6 +39,48 @@ from app.v2.db import get_v2_session
 from app.v2.status import detect_data_mode
 
 router = APIRouter(prefix="/api/v2", tags=["V2 数据"])
+
+
+@router.api_route("/exports/notes", methods=["GET", "HEAD"])
+def export_notes(
+    request: Request,
+    ids: list[str] | None = Query(default=None),
+    q: str | None = Query(default=None, max_length=200),
+    tag_id: str | None = Query(default=None, max_length=64),
+    favorite: bool | None = None,
+    trashed: bool = False,
+    session: Session = Depends(get_v2_session),
+):
+    """Download a portable archive of normal notes unless trash is requested."""
+    from app.v2.note_export import build_export
+
+    try:
+        archive, summary = build_export(session, ids=ids, query=q, tag_id=tag_id, favorite=favorite, trashed=trashed)
+    except NotFoundError as exc:
+        raise _not_found(exc) from exc
+    except OperationalError as exc:
+        raise _schema_missing(exc) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail="导出失败，请检查可用磁盘空间。") from exc
+
+    headers = {
+        "Content-Disposition": 'attachment; filename="Hephaestus-Export.zip"',
+        "X-Export-Notes": str(summary["note_count"]),
+        "X-Export-Attachments": str(summary["attachment_count"]),
+        "X-Export-Warnings": str(len(summary["warnings"])),
+    }
+    if request.method == "HEAD":
+        archive.close()
+        return Response(media_type="application/zip", headers=headers)
+
+    def chunks():
+        try:
+            while chunk := archive.read(1024 * 1024):
+                yield chunk
+        finally:
+            archive.close()
+
+    return StreamingResponse(chunks(), media_type="application/zip", headers=headers)
 
 
 def get_port(session: Session = Depends(get_v2_session)) -> SqlAlchemyDataPort:

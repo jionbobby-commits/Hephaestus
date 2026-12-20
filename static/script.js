@@ -1323,6 +1323,7 @@ $('#themeBtn').onclick = () => { D.ui.theme = D.ui.theme === 'dark' ? 'light' : 
 $('#moreBtn').onclick = e => UI.menu(e.currentTarget, [
   { label: '新建笔记', icon: 'plus', onClick: () => createNote() },
   { label: '导入 Markdown 文件', icon: 'upload', onClick: () => $('#mdInput').click() },
+  { label: '批量导出笔记', icon: 'download', onClick: openBatchExport },
   { label: '标签管理', icon: 'tag', onClick: openTagManager },
   { label: '备份与恢复', icon: 'download', onClick: openBackupManager },
   { label: '附件维护', icon: 'paperclip', onClick: openAttachmentMaintenance },
@@ -1332,6 +1333,76 @@ $('#moreBtn').onclick = e => UI.menu(e.currentTarget, [
     if (await UI.confirmBox('清空回收站', `将永久删除 ${c} 篇笔记，无法恢复。`, '清空', 'danger')) { D.notes = D.notes.filter(n => !n.trashed); if (!noteById(state.sel)) state.sel = null; Store.save(); renderAll(); }
   } },
 ]);
+
+function openBatchExport() {
+  if (Store.adapter !== 'v2') return UI.toast('批量附件导出需要 V2 数据模式');
+  const candidates = visible();
+  const trashed = state.view === 'trash';
+  const body = document.createElement('div');
+  body.innerHTML = `<p>导出为 Markdown、附件和 JSON 元数据组成的 ZIP。</p>
+    <p><label><input type="radio" name="exportScope" value="all" checked> 全部正常笔记</label></p>
+    <p><label><input type="radio" name="exportScope" value="selected"> 选择当前列表中的笔记${trashed ? '（回收站）' : ''}</label></p>
+    <div class="export-choices" hidden></div><p class="export-status" role="status" aria-live="polite"></p>`;
+  const choices = $('.export-choices', body), status = $('.export-status', body);
+  choices.style.cssText = 'max-height:220px;overflow:auto';
+  candidates.forEach(n => {
+    const label = document.createElement('label'), check = document.createElement('input');
+    check.type = 'checkbox'; check.value = n.id;
+    label.style.display = 'block'; label.append(check, document.createTextNode(' ' + (n.title || '无标题笔记')));
+    choices.appendChild(label);
+  });
+  $$('input[name="exportScope"]', body).forEach(r => r.onchange = () => { choices.hidden = r.value !== 'selected'; });
+  const dialog = UI.modal({ title: '批量导出笔记', body, actions: [
+    { label: '取消' },
+    { label: '导出 ZIP', kind: 'primary', onClick: () => { run(); return false; } },
+  ] });
+  const button = $('footer .primary', dialog.el);
+  let running = false;
+  async function run() {
+    if (running) return;
+    const selected = $('input[name="exportScope"]:checked', body).value === 'selected';
+    const ids = selected ? $$('input[type="checkbox"]:checked', choices).map(c => c.value) : null;
+    if (selected && !ids.length) { status.textContent = '请至少选择一篇笔记。'; return; }
+    running = true; button.disabled = true; status.textContent = '正在准备导出…';
+    try {
+      const desktop = document.documentElement.dataset.desktop === '1';
+      const handle = !desktop && window.showSaveFilePicker
+        ? await window.showSaveFilePicker({ suggestedName: 'Hephaestus-Export.zip' }) : null;
+      if (dirty) throw new Error('请先保存当前笔记，再导出。');
+      await Store.waitForIdle();
+      if (Store.lastError || Store.conflict) throw new Error('请先解决笔记保存问题后再导出。');
+      let summary;
+      if (desktop) {
+        const api = await waitForDesktopBridge();
+        if (!api?.export_notes) throw new Error('桌面保存接口不可用。');
+        const result = await api.export_notes(ids, selected && trashed);
+        if (result.status === 'cancelled') { status.textContent = '已取消。'; return; }
+        if (result.status !== 'complete') throw new Error(result.message || '导出失败。');
+        summary = { notes: result.summary.note_count, attachments: result.summary.attachment_count, warnings: result.summary.warnings.length };
+        status.textContent = `已保存到 ${result.location}。`;
+      } else {
+        const params = new URLSearchParams();
+        if (selected) { ids.forEach(id => params.append('ids', id)); if (trashed) params.set('trashed', 'true'); }
+        const url = '/api/v2/exports/notes?' + params;
+        const response = await fetch(url, handle ? {} : { method: 'HEAD' });
+        if (!response.ok) throw new Error('导出请求失败，请检查数据状态。');
+        summary = { notes: response.headers.get('X-Export-Notes'), attachments: response.headers.get('X-Export-Attachments'), warnings: Number(response.headers.get('X-Export-Warnings')) };
+        // Stream to the browser's save picker when available.
+        if (handle) {
+          const output = await handle.createWritable();
+          await response.body.pipeTo(output);
+        } else {
+          const a = document.createElement('a');
+          a.href = url; a.download = 'Hephaestus-Export.zip'; a.click();
+        }
+        status.textContent = handle ? '已保存。' : '已提交浏览器下载，以下为预检结果。';
+      }
+      status.textContent += ` ${summary.notes} 篇笔记，${summary.attachments} 个附件。` + (summary.warnings ? ` ${summary.warnings} 个附件失败，请查看 manifest.json。` : ' 无附件警告。');
+    } catch (error) {
+      status.textContent = error.name === 'AbortError' ? '已取消。' : (error.message || '导出失败。');
+    } finally { running = false; button.disabled = false; }
+  }
+}
 $('#mdInput').addEventListener('change', e => { importFiles([...e.target.files]); e.target.value = ''; });
 
 /* ===================== Backup & restore ===================== */

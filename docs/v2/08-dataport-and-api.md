@@ -1,5 +1,13 @@
 # DataPort 与 /api/v2（B1.3 / B1.4 / B2）
 
+## 批量笔记导出
+
+`GET /api/v2/exports/notes` 返回 ZIP 下载。默认导出正常笔记。可重复传入 `ids` 选择笔记，也可使用 `q`、`tag_id`、`favorite` 筛选。`trashed=true` 单独导出回收站。导出读取已保存的 V2 数据。`HEAD` 使用相同参数返回预检统计，会生成并关闭临时归档。浏览器随后重新请求下载，期间数据可能变化。
+
+归档包含 `manifest.json`、`notes/*.md`、`attachments/*` 和 `metadata/notes.json`。元数据记录笔记及附件 ID、相对路径和引用关系。附件读取失败会写入 manifest 的 warnings。响应头 `X-Export-Notes`、`X-Export-Attachments`、`X-Export-Warnings` 提供结果数量。
+
+桌面端通过 `DesktopBridge.export_notes` 打开原生保存对话框。Web 端使用浏览器保存能力，缺少流式保存接口时采用浏览器下载。桌面和浏览器交互验收仍待完成。
+
 状态：Python 与 TypeScript DataPort 已实现；/api/v2 已注册；B2 已完成前端 DataPort 接入、四态检测与安全回退；旧 /api/state 和 /notes 未修改。2026-12-14 Phase E 源码新增附件上传/预览/下载/删除 API 与前端 DataPort 附件方法（仅 V2 模式）；2026-12-15 第二轮补齐永久删除笔记的未引用附件清理、SQLite 写事务并发保护和移动端 TypeScript DataPort 附件上传/列表/下载/内容读取/删除方法。移动端使用可注入的 AttachmentBlobStore（NodeAttachmentStore 仅为开发适配器），仍没有原生壳或移动 UI。2026-12-16 第三轮源码新增 app/v2/attachment_maintenance.py 手动维护 CLI（scan/clean/recover/restore/purge），不新增 HTTP 路由；2026-12-17 第四轮源码将其接入 Windows 桌面「…」→「附件维护」，通过固定 pywebview js_api 方法调用（定义在 desktop/maintenance.py），仍不新增 HTTP 路由，Web 模式不提供入口；2026-12-18 第五轮源码将桌面维护改为单后台工作线程执行，桥接立即返回任务快照并新增 attachment_maintenance_job_status 固定方法供前端轮询，任务状态由后端维护，失败/部分成功不伪装为全部成功；上述 Phase E 增量尚未运行自动化/回归/安装包测试或 tsc，也未进入 2.0.2-rc.1 候选包。
 
 ## 1. 分层
