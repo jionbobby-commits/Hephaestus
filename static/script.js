@@ -830,8 +830,8 @@ const visible = () => {
   if (state.view === 'fav') r = r.filter(n => n.fav);
   if (state.view === 'recent') r = r.filter(n => now() - n.updated < 7 * Store.day);
   if (state.tag) r = r.filter(n => n.tags.includes(state.tag));
-  const q = state.q.trim().toLowerCase();
-  if (q) r = r.filter(n => (n.title + ' ' + plain(n.html)).toLowerCase().includes(q));
+  const queryTerms = NoteSearch.terms(state.q);
+  if (queryTerms.length) r = r.filter(n => NoteSearch.matches(queryTerms, n.title, plain(n.html), n.tags.map(tagById).filter(Boolean).map(t => t.name)));
   const s = D.ui.sort;
   return r.sort((a, b) => s === 'title' ? (a.title || '').localeCompare(b.title || '', 'zh') : b[s] - a[s]);
 };
@@ -877,7 +877,8 @@ const renderList = () => {
     const acts = n.trashed
       ? `<button data-act="restore" title="恢复">${ic('rotate-ccw', 15)}</button><button class="danger" data-act="purge" title="永久删除">${ic('trash', 15)}</button>`
       : `<button class="${n.fav ? 'on' : ''}" data-act="fav" title="${n.fav ? '取消收藏' : '收藏'}">${ic('star', 15)}</button><button class="danger" data-act="del" title="删除">${ic('trash', 15)}</button>`;
-    return `<article class="note-card${n.id === state.sel ? ' active' : ''}" data-id="${n.id}" tabindex="0"><span class="note-ico">${ic('file-text', 18)}</span><div class="note-body"><h3>${esc(n.title || '无标题笔记')}</h3><p>${esc(plain(n.html).slice(0, 80) || '空白笔记')}</p><div class="note-foot">${dots}<time>${fmtTime(n.updated)}</time></div></div><div class="note-acts">${acts}</div></article>`;
+    const preview = NoteSearch.excerpt(plain(n.html), NoteSearch.terms(state.q));
+    return `<article class="note-card${n.id === state.sel ? ' active' : ''}" data-id="${n.id}" tabindex="0"><span class="note-ico">${ic('file-text', 18)}</span><div class="note-body"><h3>${esc(n.title || '无标题笔记')}</h3><p>${esc(preview || '空白笔记')}</p><div class="note-foot">${dots}<time>${fmtTime(n.updated)}</time></div></div><div class="note-acts">${acts}</div></article>`;
   }).join('');
 };
 const renderAll = (full = true) => { renderNav(); renderList(); renderStorage(); if (full) renderEditor(); else renderNoteMeta(); };
