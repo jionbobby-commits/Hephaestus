@@ -6,22 +6,29 @@
 <title>Hephaestus 记事本</title>
 <link rel="stylesheet" href="/static/style.css">
 <link rel="stylesheet" href="/static/chat.css">
+<link rel="stylesheet" href="/static/workspace.css">
 </head>
 <body>
 <div class="app" id="app">
   <aside class="sidebar" id="sidebar">
     <div class="brand">
       <span class="brand-logo" data-icon="sprout" data-size="34"></span>
-      <div><div class="brand-name">Hephaestus</div><div class="brand-sub">Note · Create · Organize</div></div>
+      <div><div class="brand-name">Hephaestus</div><div class="brand-sub">个人知识工作台</div></div>
     </div>
+    <button class="quick-new" id="quickNew" type="button"><span data-icon="plus" data-size="18"></span>新建笔记</button>
     <button class="assistant-entry" id="assistantBtn" type="button" title="打开 AI 助手">
       <span class="assistant-orb" aria-hidden="true">AI</span>
       <span class="assistant-copy"><b>赫淮斯托斯</b><small>AI 助手</small></span>
       <span class="assistant-key">AI</span>
     </button>
-    <nav class="nav" id="nav"></nav>
+    <div class="nav-caption">工作空间</div>
+    <nav class="nav" id="nav" aria-label="工作空间"></nav>
     <div class="tag-head"><span>标签</span><button class="icon-btn" id="tagManageBtn" title="标签管理" data-icon="plus"></button></div>
     <ul class="tag-list" id="tagList"></ul>
+    <div class="sidebar-tools">
+      <button class="nav-item sidebar-maintenance" id="maintenanceEntry" type="button"><span data-icon="paperclip" data-size="19"></span>附件维护</button>
+      <button class="nav-item" id="settingsEntry" type="button"><span data-icon="settings" data-size="19"></span>设置与数据</button>
+    </div>
     <div class="storage" id="storage"></div>
   </aside>
   <div class="scrim" id="scrim"></div>
@@ -29,7 +36,7 @@
   <main class="main" id="main">
     <header class="topbar">
       <button class="icon-btn only-mobile" id="menuBtn" title="菜单" data-icon="menu"></button>
-      <label class="search"><span data-icon="search"></span><input id="search" type="search" placeholder="搜索笔记..." autocomplete="off"><kbd>Ctrl + K</kbd></label>
+      <div class="search"><span data-icon="search" data-size="19"></span><input id="search" type="search" aria-label="搜索笔记" placeholder="搜索标题、正文或标签" autocomplete="off"><button id="clearSearch" class="search-clear" type="button" title="清除搜索" aria-label="清除搜索" hidden data-icon="x" data-size="15"></button><kbd>Ctrl K</kbd></div>
       <a class="download-pill" id="downloadLink" href="/download/windows" target="_blank" rel="noopener" title="下载 Windows 桌面版安装包" aria-label="下载 Windows 桌面版安装包">
         <svg class="win-mark" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M3 4.8 10.4 3.4v7.7H3V4.8Zm9.1-1.6L21 1.5v9.6h-8.9V3.2ZM3 12.7h7.4v7.7L3 19.1v-6.4Zm9.1 0H21v9.5l-8.9-1.4v-8.1Z"/></svg>
         <span class="dl-copy"><b>Windows 版</b><small id="dlMeta">桌面安装包 · 离线可用</small></span>
@@ -37,7 +44,7 @@
       </a>
       <div class="top-actions">
         <button class="icon-btn" id="themeBtn" title="切换深色 / 浅色模式"></button>
-        <button class="icon-btn" id="moreBtn" title="更多操作" data-icon="settings"></button>
+        <button class="icon-btn" id="moreBtn" title="更多操作" data-icon="more"></button>
       </div>
     </header>
 
@@ -56,22 +63,9 @@
 
       <section class="editor-pane" id="editorPane">
         <div class="empty" id="empty">
-          <svg class="empty-art" viewBox="0 0 260 200" aria-hidden="true">
-            <defs>
-              <linearGradient id="g1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e9f7ee"/><stop offset="1" stop-color="#bfe3cc"/></linearGradient>
-              <linearGradient id="g2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6cc58c"/><stop offset="1" stop-color="#2f9a5d"/></linearGradient>
-            </defs>
-            <ellipse cx="130" cy="176" rx="80" ry="9" fill="#cfe7d8" opacity=".6"/>
-            <rect x="62" y="24" width="124" height="146" rx="14" fill="url(#g1)"/>
-            <rect x="80" y="54" width="70" height="7" rx="3.5" fill="#fff" opacity=".9"/>
-            <rect x="80" y="74" width="56" height="7" rx="3.5" fill="#fff" opacity=".9"/>
-            <rect x="80" y="94" width="40" height="7" rx="3.5" fill="#fff" opacity=".9"/>
-            <path d="M206 70c-30 4-54 26-62 62l-6 22 18-10c26-8 46-30 50-74z" fill="url(#g2)"/>
-            <path d="M140 152c16-26 34-46 56-62" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" opacity=".7"/>
-            <circle cx="34" cy="74" r="4" fill="#59c184"/><circle cx="226" cy="118" r="3" fill="#59c184"/>
-          </svg>
-          <h2>欢迎使用赫淮斯托斯</h2>
-          <p>记录灵感，整理思绪，让知识更有价值</p>
+          <span class="empty-symbol" data-icon="file-text" data-size="26" aria-hidden="true"></span>
+          <h2>选择一篇笔记</h2>
+          <p>从笔记列表打开内容，或新建一篇开始记录。</p>
           <button class="btn primary" id="emptyNew"><span data-icon="pencil" data-size="16"></span>新建笔记</button>
         </div>
 
@@ -102,6 +96,7 @@
           <div class="doc">
             <div class="doc-meta">
               <button class="icon-btn only-mobile" id="backBtn" title="返回列表" data-icon="arrow-left"></button>
+              <span class="document-caption">笔记编辑</span>
               <span class="grow"></span>
               <button class="icon-btn" id="favBtn" title="收藏"></button>
               <button class="icon-btn" id="exportBtn" title="导出" data-icon="download"></button>

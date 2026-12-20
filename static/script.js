@@ -38,6 +38,7 @@ const Icons = (() => {
     'file-text': '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M10 9H8M16 13H8M16 17H8"/>',
     'chevron-down': '<path d="m6 9 6 6 6-6"/>',
     x: '<path d="M18 6 6 18M6 6l12 12"/>',
+    more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
     download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
     upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/>',
     'rotate-ccw': '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
@@ -866,21 +867,35 @@ const renderStorage = () => {
 };
 const renderList = () => {
   const list = visible(), grid = D.ui.layout === 'grid';
+  $('#clearSearch').hidden = !state.q;
   el.list.className = 'note-list' + (grid ? ' grid' : '');
   $$('#layoutSeg button').forEach(b => b.classList.toggle('on', b.dataset.layout === D.ui.layout));
   el.listTitle.textContent = state.tag ? `标签：${tagById(state.tag)?.name || ''}` : VIEWS.find(v => v[0] === state.view)[2];
   if (!list.length) {
-    el.list.innerHTML = `<div class="list-empty">${state.q ? '没有找到匹配的笔记' : state.view === 'trash' ? '回收站是空的' : '还没有笔记，点击下方“新建笔记”开始'}</div>`; return;
+    el.list.innerHTML = `<div class="list-empty"><strong>${state.q ? '没有匹配的笔记' : state.view === 'trash' ? '回收站是空的' : '这里还没有笔记'}</strong><span>${state.q ? '试试更短的关键词，或清除搜索。' : state.view === 'trash' ? '删除的笔记会暂时保留在这里。' : '新建一篇笔记，开始记录。'}</span></div>`; return;
   }
   el.list.innerHTML = list.map(n => {
-    const dots = n.tags.map(tagById).filter(Boolean).slice(0, 3).map(t => `<span class="dot" style="background:${esc(t.color)};width:8px;height:8px" title="${esc(t.name)}"></span>`).join('');
+    const dots = n.tags.map(tagById).filter(Boolean).slice(0, 2).map(t => `<span class="card-tag"><i class="dot" style="background:${esc(t.color)}"></i>${highlightSearch(t.name)}</span>`).join('');
     const acts = n.trashed
       ? `<button data-act="restore" title="恢复">${ic('rotate-ccw', 15)}</button><button class="danger" data-act="purge" title="永久删除">${ic('trash', 15)}</button>`
       : `<button class="${n.fav ? 'on' : ''}" data-act="fav" title="${n.fav ? '取消收藏' : '收藏'}">${ic('star', 15)}</button><button class="danger" data-act="del" title="删除">${ic('trash', 15)}</button>`;
     const preview = NoteSearch.excerpt(plain(n.html), NoteSearch.terms(state.q));
-    return `<article class="note-card${n.id === state.sel ? ' active' : ''}" data-id="${n.id}" tabindex="0"><span class="note-ico">${ic('file-text', 18)}</span><div class="note-body"><h3>${esc(n.title || '无标题笔记')}</h3><p>${esc(preview || '空白笔记')}</p><div class="note-foot">${dots}<time>${fmtTime(n.updated)}</time></div></div><div class="note-acts">${acts}</div></article>`;
+    return `<article class="note-card${n.id === state.sel ? ' active' : ''}" data-id="${n.id}" tabindex="0"><span class="note-ico">${ic('file-text', 18)}</span><div class="note-body"><h3>${highlightSearch(n.title || '无标题笔记')}</h3><p>${highlightSearch(preview || '空白笔记')}</p><div class="note-foot"><time>${fmtTime(n.updated)}</time>${dots}</div></div><div class="note-acts">${acts}</div></article>`;
   }).join('');
 };
+function highlightSearch(value) {
+  const text = String(value), terms = NoteSearch.terms(state.q).sort((a, b) => b.length - a.length);
+  if (!terms.length) return esc(text);
+  const lower = text.toLowerCase(); let result = '', pos = 0;
+  while (pos < text.length) {
+    let index = -1, match = '';
+    for (const term of terms) { const i = lower.indexOf(term, pos); if (i >= 0 && (index < 0 || i < index)) { index = i; match = term; } }
+    if (index < 0) return result + esc(text.slice(pos));
+    result += esc(text.slice(pos, index)) + `<mark>${esc(text.slice(index, index + match.length))}</mark>`;
+    pos = index + match.length;
+  }
+  return result;
+}
 const renderAll = (full = true) => { renderNav(); renderList(); renderStorage(); if (full) renderEditor(); else renderNoteMeta(); };
 
 /* ---- editor state ---- */
@@ -1140,7 +1155,7 @@ const Attachments = (() => {
         <button type="button" class="icon-btn" data-att-action="download" data-att-id="${id}" title="下载">${ic('download', 16)}</button>
         <button type="button" class="icon-btn danger" data-att-action="delete" data-att-id="${id}" title="移除附件">${ic('trash', 16)}</button>
       </div>`;
-      return `<article class="att-item" data-att-id="${id}">${thumb}<div class="att-main"><b class="att-name" title="${name}">${name}</b><span class="att-meta" title="${detail}">${meta}</span></div>${actions}</article>`;
+      return `<article class="att-item" data-att-id="${id}">${thumb}<div class="att-main"><b class="att-name" title="${name}">${name}</b><span class="att-meta" title="${detail}">${meta}${Number.isFinite(uploadedAt) ? ' · ' + fmtTime(uploadedAt) : ''}</span></div>${actions}</article>`;
     }).join('');
   };
 
@@ -1300,10 +1315,18 @@ $('#menuBtn').onclick = () => el.app.classList.add('nav-open');
 $('#scrim').onclick = closeDrawer;
 $('#backBtn').onclick = () => { flush(); el.main.classList.remove('editing'); };
 $('#newBar').onclick = () => createNote();
+$('#quickNew').onclick = () => { closeDrawer(); createNote(); };
 $('#emptyNew').onclick = () => createNote();
 $$('#layoutSeg button').forEach(b => b.onclick = () => { D.ui.layout = b.dataset.layout; Store.save(); renderList(); });
 $('#sortBtn').onclick = e => UI.menu(e.currentTarget, Object.entries(SORTS).map(([k, v]) => ({ label: '按' + v + '排序', on: D.ui.sort === k, onClick: () => { D.ui.sort = k; Store.save(); renderList(); } })));
 el.search.addEventListener('input', () => { state.q = el.search.value; renderList(); });
+$('#clearSearch').onclick = () => { el.search.value = ''; state.q = ''; renderList(); el.search.focus(); };
+el.search.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && state.q.trim()) {
+    const first = $('.note-card', el.list);
+    if (first) { e.preventDefault(); select(first.dataset.id); el.search.blur(); }
+  }
+});
 
 el.list.addEventListener('click', e => {
   const card = e.target.closest('.note-card'); if (!card) return; const n = noteById(card.dataset.id), a = e.target.closest('[data-act]');
@@ -2499,6 +2522,46 @@ const openAttachmentMaintenance = async () => {
   });
   await initialize();
 };
+
+function openWorkspaceSettings() {
+  const body = document.createElement('div');
+  body.className = 'workspace-settings';
+  body.innerHTML = `<nav class="settings-nav" aria-label="设置分组">
+    <button data-group="appearance">外观</button><button data-group="editor">编辑体验</button>
+    <button data-group="data">数据管理</button><button data-group="attachments">附件维护</button><button data-group="about">关于</button>
+    </nav><section class="settings-panel"></section>`;
+  const panel = $('.settings-panel', body);
+  const dialog = UI.modal({ title: '设置与数据', body });
+  let group = 'appearance';
+  const row = (title, description, action, label) => `<div class="settings-row"><div><b>${title}</b><p>${description}</p></div>${action ? `<button class="btn" data-action="${action}">${label}</button>` : ''}</div>`;
+  const draw = () => {
+    $$('[data-group]', body).forEach(b => { b.classList.toggle('active', b.dataset.group === group); b.setAttribute('aria-current', b.dataset.group === group ? 'true' : 'false'); });
+    const sections = {
+      appearance: `<h3>外观</h3>${row('颜色主题', `当前为${D.ui.theme === 'dark' ? '深色' : '浅色'}模式`, 'theme', '切换主题')}${row('笔记布局', `当前为${D.ui.layout === 'grid' ? '网格' : '列表'}视图`, 'layout', '切换布局')}`,
+      editor: `<h3>编辑体验</h3>${row('快捷键', 'Ctrl + N 新建笔记，Ctrl + K 搜索，Ctrl + S 保存。')}${row('Markdown 输入', '在行首输入 #、- 或 1. 后按空格，可创建标题或列表。')}`,
+      data: `<h3>数据管理</h3>${row('导入 Markdown', '从本地 Markdown 或文本文件创建笔记。', 'import', '选择文件')}${row('批量导出', '将笔记、附件和元数据保存为 ZIP。', 'export', '导出')}${row('备份与恢复', '管理数据库备份和恢复入口。', 'backup', '打开')}`,
+      attachments: `<h3>附件维护</h3>${row('维护工具', '查看附件维护状态。恢复和清理操作保留原有确认流程。', 'maintenance', '打开工具')}`,
+      about: `<h3>关于 Hephaestus</h3>${row('个人知识工作台', '本地优先的 Windows 与 Web 笔记工作空间。')}`,
+    };
+    panel.innerHTML = sections[group];
+  };
+  body.addEventListener('click', e => {
+    const g = e.target.closest('[data-group]');
+    if (g) { group = g.dataset.group; draw(); return; }
+    const a = e.target.closest('[data-action]'); if (!a) return;
+    const action = a.dataset.action;
+    if (action === 'theme') { $('#themeBtn').click(); draw(); return; }
+    if (action === 'layout') { $(`#layoutSeg [data-layout="${D.ui.layout === 'grid' ? 'list' : 'grid'}"]`).click(); draw(); return; }
+    dialog.close();
+    if (action === 'import') $('#mdInput').click();
+    else if (action === 'export') openBatchExport();
+    else if (action === 'backup') openBackupManager();
+    else if (action === 'maintenance') openAttachmentMaintenance();
+  });
+  draw();
+}
+$('#settingsEntry').onclick = () => { closeDrawer(); openWorkspaceSettings(); };
+$('#maintenanceEntry').onclick = () => { closeDrawer(); openAttachmentMaintenance(); };
 
 document.addEventListener('keydown', e => {
   const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
