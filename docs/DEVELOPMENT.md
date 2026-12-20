@@ -104,20 +104,24 @@ V2.0.2 在核心之上增加了三层：
 
 ## Windows 构建
 
-`powershell
-# onedir
-.venv\Scripts\pyinstaller.exe --noconfirm --clean build\Hephaestus.spec
+新版工作台资源由 `build/Hephaestus.spec` 从 `static/` 整目录收集。以下命令使用独立候选目录，避免覆盖历史构建。需要 Windows、项目虚拟环境、PyInstaller 6 和 WebView2 Runtime。安装包另需 Inno Setup 6.5 或更高版本。
 
-# onefile
-$env:HEPHAESTUS_ONEFILE="1"
-.venv\Scripts\pyinstaller.exe --noconfirm --clean build\Hephaestus.spec
-Remove-Item Env:HEPHAESTUS_ONEFILE
+```powershell
+$candidate = Join-Path (Get-Location) 'dist/workspace-candidate'
+.venv\Scripts\pyinstaller.exe --noconfirm --distpath "$candidate/onedir" --workpath "$candidate/work-onedir" build\Hephaestus.spec
+$env:HEPHAESTUS_ONEFILE = '1'
+try {
+  .venv\Scripts\pyinstaller.exe --noconfirm --distpath "$candidate/onefile" --workpath "$candidate/work-onefile" build\Hephaestus.spec
+} finally {
+  Remove-Item Env:HEPHAESTUS_ONEFILE -ErrorAction SilentlyContinue
+}
+& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" "/O$candidate/installer" "/DPayloadDir=$candidate/onedir/Hephaestus" installer\Hephaestus.iss
+```
 
-# 安装包（先安装 Inno Setup 6）
-& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\Hephaestus.iss
-`
+安装包使用 onedir 的 EXE 和 `_internal` 资源。请检查构建命令退出码，使用独立的 `--data-dir` 启动候选并验证界面。默认数据目录不可用于自动化验收。当前构建脚本沿用现有候选版本标识，正式发布前需要单独确定版本和发布渠道。
 
-构建产物在 `dist/`，已被 .gitignore 忽略。安装包使用固定 AppId，升级覆盖程序文件但不删除 `%LOCALAPPDATA%\Hephaestus` 中的数据；卸载默认保留数据库。
+构建产物位于 dist/，默认由 Git 忽略。安装包使用固定 AppId，升级与卸载保留独立的数据目录。
+
 
 ## 分支与提交
 

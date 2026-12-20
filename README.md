@@ -11,7 +11,7 @@ Hephaestus（赫淮斯托斯）是一个使用 Python、FastAPI、SQLite 和 pyw
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB)](https://www.python.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D4)](https://github.com/jionbobby-commits/Hephaestus/releases)
 
-![Hephaestus 主界面](docs/assets/screenshot-main.png)
+![Hephaestus 历史主界面截图](docs/assets/screenshot-main.png)
 
 ## 目录
 
@@ -30,6 +30,12 @@ Hephaestus（赫淮斯托斯）是一个使用 Python、FastAPI、SQLite 和 pyw
 - [版本更新记录](#版本更新记录)
 - [许可证](#许可证)
 - [开发协作与致谢](#开发协作与致谢)
+
+## 新版工作台
+
+当前源码提供绿色主题的三栏工作台，包含导航、可独立滚动的笔记列表和编辑区。支持深浅色切换、搜索快捷键、分组设置及窄窗口布局。操作说明见[工作台使用指南](docs/workspace-guide.md)。
+
+本地 `dist/Hephaestus.exe` 已按当前源码重新构建，仅供本地验收。公开下载仍为 [V2.0.0](https://github.com/jionbobby-commits/Hephaestus/releases/tag/v2.0.0)，尚未发布新版安装包。构建步骤见[开发指南](docs/DEVELOPMENT.md#windows-构建)。
 
 ## 核心特色
 
@@ -105,7 +111,7 @@ Hephaestus-Setup-2.0.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="D
 |---|---|
 | 笔记管理 | 新建、编辑、删除、恢复；列表与网格视图 |
 | 富文本编辑 | 标题、加粗、斜体、下划线、删除线、链接、图片、表格、列表、任务清单 |
-| 搜索 | 按标题和正文关键词搜索；keyword 为新参数，q 兼容旧客户端 |
+| 搜索 | 工作台支持标题、正文和标签多词匹配，Ctrl + K 聚焦，Enter 打开结果 |
 | 分类与标签 | 分类筛选、标签管理、标签颜色 |
 | 收藏与回收站 | 收藏筛选、/notes/favorites、软删除与恢复 |
 | 导入导出 | Markdown / TXT 导入，笔记导出 |
