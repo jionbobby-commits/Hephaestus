@@ -472,6 +472,7 @@ def test_run_window_wires_health_endpoint_and_stop_event(
     class FakeWebview(types.ModuleType):
         def __init__(self) -> None:
             super().__init__("webview")
+            self.settings = {"ALLOW_DOWNLOADS": False}
 
         def create_window(self, title: str, url: str, **kwargs: object) -> FakeWindow:
             created.update(title=title, url=url, kwargs=kwargs, window=fake_window)
@@ -532,6 +533,7 @@ def test_run_window_wires_health_endpoint_and_stop_event(
     assert captured["backend"].stopped is True
     assert created["title"] == "Hephaestus"
     assert created["url"] == "http://127.0.0.1:54321?desktop=1"
+    assert sys.modules["webview"].settings["ALLOW_DOWNLOADS"] is True
 
 
 def test_check_runtime_cli_writes_report(tmp_path: Path) -> None:

@@ -1,16 +1,13 @@
 # Hephaestus Windows 安装与桌面版（V2.0.2-rc.1 候选）
 
-当前源码包含新版三栏工作台。布局、主题和快捷键见[工作台使用指南](workspace-guide.md)。公开的 V2.0.0 安装包仍使用其发布时的界面。本地新版 EXE 的启动测试使用独立数据目录，尚未完成新版安装包的安装与升级验收。
+当前源码与 2026-12-21 重建的 V2.0.2-rc.1 修复候选包含新版三栏工作台。布局、主题和快捷键见[工作台使用指南](workspace-guide.md)。公开稳定版 V2.0.0 仍使用其发布时的界面；本轮已在本机独立临时数据目录中验收重建后的打包窗口、原生桥接、附件上传与默认下载落盘、导出和重启持久化，并完成独立安装目录的首次安装、覆盖升级、卸载/重装数据保留验证。证据与未覆盖项见[本轮验收报告](reports/2026-12-21-v2.0.2-rc.1-windows-acceptance.md)。
 
 Hephaestus 是本地优先的 Windows 笔记与 AI 工作区。V2.0.2-rc.1 在 V2.0.0 的基础上加入
 V2 备份/恢复入口、跨进程数据库建议锁和完整 schema 校验；保留固定窗口布局：顶栏和侧栏固定，
 只有笔记列表和编辑区内部滚动。后端只监听 127.0.0.1，笔记保存在本机 SQLite 文件，不依赖浏览器。
 AI 请求只会发送到用户自己配置的 Provider：本机 Ollama 不出设备，在线 API 由用户明确选择。
 
-> **版本说明：** 当前公开稳定下载仍是 **V2.0.0**。V2.0.2-rc.1 是发布候选，位于
-> `dist/release-candidate/v2.0.2-rc.1/`，尚未创建 GitHub Release，也不应作为正式发布包分发。
-> 本文的下载文件名保留 V2.0.0 示例；候选包构建与验证细节见
-> [2026-12-11 rc 验证报告](reports/2026-12-11-v2.0.2-rc-validation-report.md)。
+> **版本说明：** 当前公开稳定下载仍是 **V2.0.0**。`V2.0.2-rc.1` 是已存在的 GitHub Pre-release 修复候选，不是正式版；2026-12-21 重建并替换同名预发布安装包、便携版、单文件版及校验文件，V2.0.0 等历史资产未动。请从[发布页面](https://github.com/jionbobby-commits/Hephaestus/releases/tag/v2.0.2-rc.1)下载并核对 [SHA256SUMS.txt](https://github.com/jionbobby-commits/Hephaestus/releases/download/v2.0.2-rc.1/SHA256SUMS.txt)。本地重建产物位于 `dist/workspace-release-2.0.2-rc.1/`；本机验收不是干净 Windows 虚拟机验收。2026-12-11 的旧候选构建记录见[历史验证报告](reports/2026-12-11-v2.0.2-rc-validation-report.md)。
 
 ## 系统要求
 
@@ -24,7 +21,7 @@ AI 请求只会发送到用户自己配置的 Provider：本机 Ollama 不出设
 
 ## 安装版（推荐）
 
-运行 **Hephaestus-Setup-2.0.0.exe**：
+从 V2.0.2-rc.1 Pre-release 下载并运行 **Hephaestus-Setup-2.0.2-rc.1.exe**（预发布候选，不是稳定版；稳定下载仍为 V2.0.0）：
 
 1. 安装程序先检测 WebView2 Runtime；缺失时给出中文提示，并可打开微软官方下载页。
 2. 默认安装到 **%LOCALAPPDATA%\Programs\Hephaestus**，按用户安装，不需要管理员权限；
@@ -37,7 +34,7 @@ AI 请求只会发送到用户自己配置的 Provider：本机 Ollama 不出设
 
 静默安装（供脚本或批量部署）：
 
-    Hephaestus-Setup-2.0.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="D:\Apps\Hephaestus" /TASKS=""
+    Hephaestus-Setup-2.0.2-rc.1.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="D:\Apps\Hephaestus" /TASKS=""
 
 ### 覆盖升级
 
@@ -62,8 +59,8 @@ Hephaestus；安装程序也会尝试关闭占用文件的实例。
 
 ## 便携版
 
-- **Hephaestus-Portable-2.0.0.zip**：解压后运行 **Hephaestus\Hephaestus.exe**，无需安装。
-- **Hephaestus-2.0.0-onefile.exe**：单文件版本，双击即可运行。
+- **Hephaestus-Portable-2.0.2-rc.1.zip**：2026-12-21 预发布候选，解压后运行 **Hephaestus\Hephaestus.exe**，无需安装。
+- **Hephaestus-2.0.2-rc.1-onefile.exe**：同版本单文件候选，双击即可运行。公开稳定版仅保留 V2.0.0 及其历史资产。
 
 便携版默认仍然把数据写到 **%LOCALAPPDATA%\Hephaestus**。如果希望数据跟着程序走：
 
@@ -156,9 +153,9 @@ macOS、Linux、Android、iOS 的 AI 原生桥接尚未完成，不能把 Window
 - 恢复要求备份中所有附件都可读且校验通过；缺失、损坏、路径非法或大小不符会拒绝恢复，不会降级成「只恢复数据库」。恢复会整体替换 attachments 目录，备份未包含的附件文件不会保留，但旧目录会作为安全副本保留。
 - 备份不包含 DPAPI 密钥和日志。manifest 无密码学签名；SHA256 只能证明数据与 manifest 一致，不能证明来源可信。
 
-## 附件管理与存储维护（V2 数据模式源码）
+## 附件管理与存储维护（V2 数据模式，已随 2026-12-21 修复候选打包）
 
-以下入口本轮新增在源码和 main 分支，尚未进入 V2.0.2-rc.1 候选包，也未运行自动化/回归/安装包测试。2026-12-16 第三轮增加手动附件存储维护工具（一致性扫描、隔离清理与异常恢复）；2026-12-17 第四轮将该工具接入 Windows 桌面界面「…」→「附件维护」；2026-12-18 第五轮改为后台任务执行并增加后端任务状态与进度反馈；2026-12-19 第七轮增加任务生命周期持久化与异常退出识别，第八轮增加任务状态临时文件只读诊断；这些同样仅为源码增量，不随应用启动自动运行。
+以下入口已随 2026-12-21 重建的 V2.0.2-rc.1 候选包打包；本轮真实打包验收覆盖附件上传、默认下载落盘、批量导出等路径。清理、恢复、到期删除等破坏性维护操作没有作为本轮真实 GUI 验收项，仍须用独立数据目录与副本专项验证。2026-12-16 第三轮增加手动附件存储维护工具（一致性扫描、隔离清理与异常恢复）；2026-12-17 第四轮将该工具接入 Windows 桌面界面「…」→「附件维护」；2026-12-18 第五轮改为后台任务执行并增加后端任务状态与进度反馈；2026-12-19 第七轮增加任务生命周期持久化与异常退出识别，第八轮增加任务状态临时文件只读诊断；这些维护动作不随应用启动自动运行。
 
 - **桌面「附件维护」入口（源码，仅 Windows 桌面版）**：打开右上角「…」→「附件维护」后只读取基本信息，不会自动扫描或清理；需手动点击「只读扫描」。界面显示数据库、附件根目录与维护目录、隔离区占用，按 normal/unreferenced/missing/temporary/path_invalid/inaccessible/anomalous 分类的数量与占用、异常项及原因、清理预览、待恢复操作、维护操作记录和历史。
 - **后台任务与生命周期**：只读扫描、隔离清理、两种恢复和到期隔离清理均由 desktop/maintenance.py 中的单个后台工作线程执行，核心算法仍为 app/v2/attachment_maintenance.py。桥接方法立即返回任务快照（job_id、动作、状态、阶段、消息、计数、错误和终态结果），前端轮询 attachment_maintenance_job_status 读取后端维护的任务状态；任务状态不依赖前端弹窗或页面局部状态。同一时间只能运行一个维护任务：相同动作和参数的重复提交返回现有任务，其他操作在任务进行时返回 maintenance_busy 并附带当前任务快照。关闭「附件维护」弹窗或刷新页面只停止前端轮询，不取消后端任务；重新打开或刷新后会重新读取当前任务并继续显示。应用关闭时会阻止新任务并等待当前任务结束，没有强制取消机制。
@@ -166,14 +163,14 @@ macOS、Linux、Android、iOS 的 AI 原生桥接尚未完成，不能把 Window
 - **任务状态临时文件只读诊断（2026-12-19 第八轮，源码）**：打开或刷新「附件维护」读取基本信息时，只读检查维护目录中名称严格符合 `.job-state.json.<32 位小写十六进制>.tmp` 的条目。只通过 lstat 获取普通文件的数量、大小和修改时间；超过 24 小时阈值的在界面显示“待检查”和人工检查提示。近期文件可能正在使用，修改时间在未来或无法确认的文件也不判定为残留。符号链接、目录、其他非普通文件和无法读取元数据的匹配项只报告异常，拒绝跟随链接，不读取文件内容。临时文件内容永不解析为任务记录，不用于覆盖正式 job-state.json，也不作为上次任务成功或失败的依据。诊断过程不创建、删除、移动、隔离或修改任何文件，不改变正式任务状态、数据库、附件或维护日志，不自动清理；请人工检查后再决定处理方式。
 - **状态与进度边界**：任务状态包括等待执行（queued）、正在执行（running，阶段为正在扫描/正在校验/正在隔离/正在恢复/正在清理到期文件）、操作成功（succeeded）、部分失败（partial_failure）、操作失败（failed）、等待人工恢复（waiting_recovery）和上次任务异常中断（interrupted，携带结果未知标记）。核心维护算法没有逐项进度回调，因此运行中不伪造百分比或已处理数量：只读扫描完成后给出检查文件总数；恢复和到期清理在开始前尽力读取可核对的总数量；隔离清理需在独占锁内重新扫描并校验令牌，运行中只显示阶段。结束后的成功、跳过、失败数量、失败原因以及是否存在待恢复操作均由后端结果计算，部分成功不会显示为全部成功；等待人工恢复时界面提供明确的恢复入口。轮询暂时失败只提示任务可能仍在后台执行并稍后重试，不将其视为任务已取消。
 - **写操作与确认**：清理预览会列出可隔离项并生成确认令牌。隔离清理需先确认风险说明，再输入 `CLEAN`；执行时在数据库写入闸门和独占文件锁内重新扫描并校验令牌，扫描结果过期会拒绝。恢复未完成操作输入 `RECOVER`；按操作编号恢复指定操作输入 `RESTORE`；永久删除到期隔离文件输入 `PURGE-EXPIRED`。确认词由桌面桥接再次校验；操作进行期间冲突按钮禁用，任务结束后需要重新扫描后才能再次隔离清理。
-- **安全边界与关闭行为**：界面只通过 pywebview 固定 js_api 方法调用维护模块，不接受任意路径参数，不新增 HTTP API，前端不直接操作本地文件系统；Web 模式仅提示该入口只能在 Windows 桌面版使用。后台任务仍通过核心算法进入数据库写入闸门和数据库独占锁，不会绕过事务和文件安全机制。任务状态记录只是应用自身的生命周期记录，不是数据库备份、操作日志或可信清单，不能替代维护写前日志和隔离恢复；记录损坏时不会自动删除或重建它。关闭窗口时先禁止新的维护操作，并等待当前后台任务完成后才销毁窗口，不会强制终止任务；如果进程在此之前异常退出，下次启动只识别为中断任务，不会自动重放。当前界面和桥接仍为源码增量，未打包进 2.0.2-rc.1 候选包，也未运行功能/UI 测试。
+- **安全边界与关闭行为**：界面只通过 pywebview 固定 js_api 方法调用维护模块，不接受任意路径参数，不新增 HTTP API，前端不直接操作本地文件系统；Web 模式仅提示该入口只能在 Windows 桌面版使用。后台任务仍通过核心算法进入数据库写入闸门和数据库独占锁，不会绕过事务和文件安全机制。任务状态记录只是应用自身的生命周期记录，不是数据库备份、操作日志或可信清单，不能替代维护写前日志和隔离恢复；记录损坏时不会自动删除或重建它。关闭窗口时先禁止新的维护操作，并等待当前后台任务完成后才销毁窗口，不会强制终止任务；如果进程在此之前异常退出，下次启动只识别为中断任务，不会自动重放。当前界面和桥接已在 2026-12-21 重建候选中；本轮打包验收未执行清理、恢复或到期删除，不能把界面可见或单元测试当作这些破坏性流程的实机验证。
 - 只有 V2 数据模式的笔记才会显示可用的附件区域；旧版兼容模式只显示提示，不影响笔记编辑和保存。
 - 编辑正文下方可点击「添加附件」选择一个或多个本地文件。列表显示文件名、类型、大小，图片附件显示缩略图；图片可预览，任何附件都可下载。移除附件前会二次确认，并提示共享附件是否会被保留。
 - 附件实际保存到 %LOCALAPPDATA%\Hephaestus\attachments\（可用 HEPHAESTUS_ATTACHMENT_DIR 覆盖）；用户文件名仅用于显示，实际文件名为服务端生成的 UUID。单文件默认上限 20 MiB（HEPHAESTUS_ATTACHMENT_MAX_BYTES 可调），超限上传返回 413。
 - 只有 PNG、JPEG、GIF、WebP、BMP 图片允许内联预览；PDF、音频、文档、HTML、SVG、脚本和其他格式只能下载，服务端会强制 Content-Disposition: attachment 并附加沙箱 CSP。
 - 上传先写临时文件并校验，再登记数据库；读取/下载前核对文件大小和 SHA256，不匹配会拒绝返回。移除一个笔记的附件时，若该附件仍被其他笔记引用，只解除关联；只有最后一个关联被移除时才删除文件与记录。永久删除笔记会清理不再被任何笔记引用的附件元数据，并在数据库提交后删除对应文件；仍被其他笔记共享的附件保留，回收站软删除不触发清理。
 - 应用内备份会把数据库登记且存在的附件一起打包；如果数据库登记了缺失、损坏或哈希不符的附件，创建备份会报错。未登记在数据库中的附件文件不会被自动纳入备份，也没有后台任务自动清理它们；永久删除笔记只清理本次删除后不再被任何笔记引用的已登记附件。
-- 手动维护工具（源码运行，默认只读扫描）：`python -m app.v2.attachment_maintenance --database "%LOCALAPPDATA%\Hephaestus\hephaestus.db" --attachment-dir "%LOCALAPPDATA%\Hephaestus\attachments" scan`。输出区分 normal、unreferenced、missing、temporary、path_invalid、inaccessible、anomalous，并给出数量、字节数、原因和 cleanup_preview（含 confirmation_token）。扫描不创建目录或锁文件，也不移动/删除文件；请先退出或暂停会写库的程序，避免扫描遇到 database_locked。正式执行清理前先用临时数据库或副本验证流程；桌面版也可通过上述「附件维护」界面在后台调用同一能力（不改变核心算法的锁、确认令牌和写前日志），CLI 仍适用于开发与应急排查。本工具与桌面界面均尚未封装进 2.0.2-rc.1 候选包。
+- 手动维护工具（源码运行，默认只读扫描）：`python -m app.v2.attachment_maintenance --database "%LOCALAPPDATA%\Hephaestus\hephaestus.db" --attachment-dir "%LOCALAPPDATA%\Hephaestus\attachments" scan`。输出区分 normal、unreferenced、missing、temporary、path_invalid、inaccessible、anomalous，并给出数量、字节数、原因和 cleanup_preview（含 confirmation_token）。扫描不创建目录或锁文件，也不移动/删除文件；请先退出或暂停会写库的程序，避免扫描遇到 database_locked。正式执行清理前先用临时数据库或副本验证流程；桌面版也可通过上述「附件维护」界面在后台调用同一能力（不改变核心算法的锁、确认令牌和写前日志），CLI 仍适用于开发与应急排查。本工具与桌面界面已封装进 2026-12-21 重建候选；本轮未执行破坏性清理或恢复演练。
 - 隔离清理：执行 `clean --confirm "<scan 输出的 confirmation_token>"` 需要精确确认。它在读闸门写锁与数据库独占 OS 文件锁内重新扫描，拒绝数据库仍引用、状态不明、最近临时文件或无法访问的对象，只用同卷 `os.rename` 把可清理文件移入 `%LOCALAPPDATA%\Hephaestus\attachment-maintenance\quarantine\<操作编号>\...`，不复制后删除、不覆盖；任何单项失败保留源文件并记录。隔离文件默认保留 30 天（HEPHAESTUS_ATTACHMENT_QUARANTINE_DAYS，1–3650），临时文件默认宽限期 24 小时（HEPHAESTUS_ATTACHMENT_TEMP_GRACE_SECONDS）。维护目录可用 HEPHAESTUS_ATTACHMENT_MAINTENANCE_DIR 覆盖，但不得位于附件根目录内部。
 - 异常恢复与永久清理：每次清理前的写前日志在 `attachment-maintenance\operations\<操作编号>.json`，操作记录追加到 `attachment-maintenance\history.jsonl`。`scan` 会显示 pending_operations 与 pending_recovery，存在未完成或无法读取的操作时 `clean` 会拒绝执行。`recover --confirm RECOVER` 恢复被中断的清理（移回隔离文件，操作变为 rolled_back）；`restore --operation-id <编号> --confirm RESTORE` 可恢复指定操作（终态操作为 restored）。若源文件与隔离文件同时存在、都缺失、校验不符或无法访问，会保留现场并标记 recovery_incomplete，修复后可再次运行恢复。`purge --confirm PURGE-EXPIRED` 仅在无待恢复/损坏记录时，永久删除终态操作中超过保留期且重新校验通过的隔离文件，删除后不可恢复；应用启动时绝不自动执行。日志只包含操作编号、相对路径、数量、大小、错误码和原因，不包含笔记正文或密钥。
 
@@ -229,7 +226,7 @@ backups\，最后原子替换目标数据库。任何一步失败都不会修改
     .venv\Scripts\python.exe tools\make_icon.py
 
     # 2. 版本号必须与 VERSION 一致；候选包构建到独立目录，不能覆盖稳定版产物
-    $rc = Join-Path $PWD "dist\release-candidate\v2.0.2-rc.1"
+    $rc = Join-Path $PWD "dist\workspace-release-2.0.2-rc.1"
 
     # 3. onedir（安装包使用这个产物）
     .venv\Scripts\pyinstaller.exe --noconfirm --clean --distpath "$rc\onedir" --workpath "$rc\build-onedir" build\Hephaestus.spec
@@ -247,7 +244,7 @@ backups\，最后原子替换目标数据库。任何一步失败都不会修改
     Compress-Archive -Path "$rc\onedir\Hephaestus" -DestinationPath "$rc\Hephaestus-Portable-2.0.2-rc.1.zip" -Force
     Get-FileHash "$rc\installer\Hephaestus-Setup-2.0.2-rc.1.exe", "$rc\Hephaestus-Portable-2.0.2-rc.1.zip", "$rc\Hephaestus-2.0.2-rc.1-onefile.exe", "$rc\onedir\Hephaestus\Hephaestus.exe" -Algorithm SHA256
 
-当前公开稳定版仍是 **V2.0.0**。V2.0.2-rc.1 候选只构建到独立目录；不要把候选产物复制到 `dist\installer` 或覆盖历史 Release 资产。构建完成后用 `SHA256SUMS.txt` 记录四个产物（包含 onedir 的 Hephaestus.exe）。
+当前公开稳定版仍是 **V2.0.0**。本轮把 V2.0.2-rc.1 修复候选重建到独立目录 `dist\workspace-release-2.0.2-rc.1\`，用 `SHA256SUMS.txt` 记录四个本地产物（安装包、便携 ZIP、单文件 EXE 和 onedir 的 Hephaestus.exe）。发布时只替换已有 v2.0.2-rc.1 Pre-release 的同名资产并核对远端大小/SHA256；不得把候选复制到 `dist\installer`、覆盖 V2.0.0/v1.3.0 等历史资产，或宣传为正式稳定版。
 
 - 打包配置：build/Hephaestus.spec，入口 desktop_launcher.py，静态资源 static/ 会一起打包。
 - 版本信息：VERSION、desktop/__init__.py、build/version_info.txt 和安装脚本中的版本号需要一致。
@@ -282,4 +279,4 @@ backups\，最后原子替换目标数据库。任何一步失败都不会修改
 - tests/test_v2_ai*.py、tests/test_v2_bootstrap.py：AI 安全、人格、流式会话、停止/重开、空库 bootstrap 和旧库不自动迁移
 - tests/frontend/c3_chat_ui_verify.py：真实 WebView2 的 C3 AI 验收（Mock Provider）
 
-安装包测试优先使用 dist/release-candidate/v<版本>/ 中的候选产物，也可用 HEPHAESTUS_TEST_ONEDIR 和 HEPHAESTUS_TEST_INSTALLER 显式指定；否则回退到 dist/Hephaestus 和 dist/installer/Hephaestus-Setup-<版本>.exe。缺少产物时整体跳过，其余测试不受影响。
+安装包测试优先使用 `dist/workspace-release-2.0.2-rc.1/` 中的 2026-12-21 重建候选，或在运行 pytest 前用 `HEPHAESTUS_TEST_ONEDIR` 和 `HEPHAESTUS_TEST_INSTALLER` 显式指定 onedir EXE 与安装包。脚本默认回退可能指向历史候选 `dist/release-candidate/v<版本>/`、`dist/Hephaestus`、`dist/installer/Hephaestus-Setup-<版本>.exe`；执行安装包验收前务必核对文件大小/SHA256 与本轮 `SHA256SUMS.txt` 一致，避免把旧构建当作新产物。缺少产物时安装包测试整体跳过，其余测试不受影响。

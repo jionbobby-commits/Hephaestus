@@ -15,11 +15,11 @@ Hephaestus（赫淮斯托斯）提供 Windows 桌面窗口与本机 Web 界面�
 | 版本 | 状态 | 获取方式 |
 | --- | --- | --- |
 | V2.0.0 | 已公开的稳定版 | [Windows 安装包](https://github.com/jionbobby-commits/Hephaestus/releases/download/v2.0.0/Hephaestus-Setup-2.0.0.exe) · [发布页面](https://github.com/jionbobby-commits/Hephaestus/releases/tag/v2.0.0) |
-| V2.0.2-rc.1 | 预发布候选，尚未公开发布 | 本地构建产物；公开下载链接待 Release 创建并验证后提供 |
+| V2.0.2-rc.1 | GitHub Pre-release（预发布修复候选，非稳定版） | [Windows 安装包](https://github.com/jionbobby-commits/Hephaestus/releases/download/v2.0.2-rc.1/Hephaestus-Setup-2.0.2-rc.1.exe) · [发布页面](https://github.com/jionbobby-commits/Hephaestus/releases/tag/v2.0.2-rc.1) |
 
 V2.0.0 安装包大小为 22,645,118 字节，SHA256 为 `D8CB302E652EB40915FD960E1FF52586E4BF260D4A78720407B61F552BADC4F7`。其他历史资产及校验值见 [V2.0.0 校验文件](https://github.com/jionbobby-commits/Hephaestus/releases/download/v2.0.0/SHA256SUMS.txt)。
 
-本地 V2.0.2-rc.1 安装包大小为 26,626,498 字节，SHA256 为 `FC93490D127C7F31E0912F60E8D27A6EDD409978171E13F03CAA85AA3B9FF1E8`。候选包的打包页面加载事件和完整原生桥接验收尚未确认，附件下载落盘与 ZIP 安全专项尚未验收。请先阅读[候选发布说明](docs/release-notes-2.0.2.md)。
+2026-12-21 重建的 V2.0.2-rc.1 修复候选更新了已有 GitHub Pre-release 的安装包、便携版、单文件版和校验文件；准确大小与 SHA256 以 [SHA256SUMS.txt](https://github.com/jionbobby-commits/Hephaestus/releases/download/v2.0.2-rc.1/SHA256SUMS.txt) 和[候选发布说明](docs/release-notes-2.0.2.md)为准。该版本仍是预发布候选，不是稳定版；公开稳定下载仍为 V2.0.0。
 
 ## 工作台
 
@@ -52,7 +52,7 @@ V2.0.0 安装包大小为 22,645,118 字节，SHA256 为 `D8CB302E652EB40915FD96
 3. 升级前创建备份并关闭应用，再运行新安装包。安装目录与 `%LOCALAPPDATA%\Hephaestus` 数据目录分离。
 4. 安装后从开始菜单启动。卸载默认保留数据库、附件和日志。
 
-V2.0.2-rc.1 在独立目录完成 V2.0.1 升级和虚构数据库保留验证。完整 Windows 桌面交互仍需继续验收。详见 [Windows 安装说明](docs/windows-desktop.md)。
+2026-12-21 重建的候选在独立安装目录完成首次安装、覆盖升级、卸载/重装以及 V2.0.0 → 当前候选的数据保留验证。真实打包 EXE 使用虚构内容完成窗口加载、搜索、主题切换与持久化、保存、原生附件上传/下载落盘、批量导出以及重启读取。以上为本机结果，不等同于干净 Windows 环境验收；详见 [Windows 安装说明](docs/windows-desktop.md)和 [2026-12-21 验收报告](docs/reports/2026-12-21-v2.0.2-rc.1-windows-acceptance.md)。
 
 ## 技术架构
 
@@ -73,8 +73,8 @@ V2.0.2-rc.1 在独立目录完成 V2.0.1 升级和虚构数据库保留验证。
 
 ## 已知限制
 
-- V2.0.2-rc.1 是候选版，尚未通过完整的打包页面加载和原生桥接验收。源码桌面入口已验证原生保存对话框与取消，附件下载仅验证界面反馈。
-- ZIP 安全专项和附件下载实际落盘尚未验收。当前构建流程未执行代码签名。
+- V2.0.2-rc.1 是预发布候选，不是正式发布版。本轮已在本机确认打包页面加载、原生桥接、附件上传、默认下载实际落盘、批量导出和重启后读取；尚未执行干净 Windows 虚拟机或独立无开发工具机器验收，真实缺少 WebView2 的机器流程未复测。
+- ZIP 导出结构、解压完整性与内容已核对，但 ZIP 安全专项尚未验收。当前构建流程未执行代码签名，Windows 可能提示未知发布者；请核对 Release 中的 SHA256。
 - 桌面附件维护依赖原生桥接；Web 模式显示相应提示。桌面恢复入口与 Web 模式的能力不同。
 
 ## 开发与贡献

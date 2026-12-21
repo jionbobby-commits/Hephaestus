@@ -7,9 +7,10 @@
 - 卸载后数据库保留；
 - 重装后能读取旧数据。
 
-运行前提：已构建 onedir 与对应的 Inno Setup 安装包。默认查找
-dist/Hephaestus 和 dist/installer/Hephaestus-Setup-<VERSION>.exe；也可以
-用 HEPHAESTUS_TEST_ONEDIR / HEPHAESTUS_TEST_INSTALLER 指向发布候选产物。
+运行前提：已构建 onedir 与对应的 Inno Setup 安装包。默认依次查找
+dist/workspace-release-<VERSION>/、dist/release-candidate/v<VERSION>/ 的候选产物，
+再回退到 dist/Hephaestus 和 dist/installer/Hephaestus-Setup-<VERSION>.exe；也可以用
+HEPHAESTUS_TEST_ONEDIR / HEPHAESTUS_TEST_INSTALLER 显式指定本轮重建产物。
 缺少产物时整体跳过，以便 CI 在没有 Windows 构建产物的环境下仍能运行其余测试。
 """
 
@@ -33,6 +34,8 @@ import pytest
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 VERSION = (PROJECT_ROOT / "VERSION").read_text(encoding="utf-8").strip()
 _LEGACY_ONEDIR = PROJECT_ROOT / "dist" / "Hephaestus" / "Hephaestus.exe"
+_WORKSPACE_RELEASE = PROJECT_ROOT / "dist" / f"workspace-release-{VERSION}"
+_WORKSPACE_ONEDIR = _WORKSPACE_RELEASE / "onedir" / "Hephaestus" / "Hephaestus.exe"
 _RC_ONEDIR = (
     PROJECT_ROOT
     / "dist"
@@ -43,6 +46,7 @@ _RC_ONEDIR = (
     / "Hephaestus.exe"
 )
 _LEGACY_INSTALLER = PROJECT_ROOT / "dist" / "installer" / f"Hephaestus-Setup-{VERSION}.exe"
+_WORKSPACE_INSTALLER = _WORKSPACE_RELEASE / "installer" / f"Hephaestus-Setup-{VERSION}.exe"
 _RC_INSTALLER = (
     PROJECT_ROOT
     / "dist"
@@ -55,15 +59,18 @@ _RC_INSTALLER = (
 V2_0_0_INSTALLER = PROJECT_ROOT / "dist" / "installer" / "Hephaestus-Setup-2.0.0.exe"
 
 
-def _artifact(env_name: str, legacy: Path, candidate: Path) -> Path:
+def _artifact(env_name: str, legacy: Path, *candidates: Path) -> Path:
     override = os.environ.get(env_name)
     if override:
         return Path(override)
-    return candidate if candidate.is_file() else legacy
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return legacy
 
 
-ONEDIR_EXE = _artifact("HEPHAESTUS_TEST_ONEDIR", _LEGACY_ONEDIR, _RC_ONEDIR)
-INSTALLER = _artifact("HEPHAESTUS_TEST_INSTALLER", _LEGACY_INSTALLER, _RC_INSTALLER)
+ONEDIR_EXE = _artifact("HEPHAESTUS_TEST_ONEDIR", _LEGACY_ONEDIR, _WORKSPACE_ONEDIR, _RC_ONEDIR)
+INSTALLER = _artifact("HEPHAESTUS_TEST_INSTALLER", _LEGACY_INSTALLER, _WORKSPACE_INSTALLER, _RC_INSTALLER)
 REAL_DB = Path(os.environ.get("LOCALAPPDATA", "")) / "Hephaestus" / "hephaestus.db"
 def _resolve_start_menu_dir() -> Path:
     """解析当前用户的开始菜单 Programs 目录。
@@ -227,7 +234,9 @@ def test_first_install_launch_and_shortcut(tmp_path: Path) -> None:
 
     completed = _install(target)
     assert completed.returncode == 0, completed.stderr
-    assert (target / "Hephaestus.exe").is_file()
+    installed_exe = target / "Hephaestus.exe"
+    assert installed_exe.is_file()
+    assert _sha256(installed_exe) == _sha256(ONEDIR_EXE), "安装包未包含与 onedir 构建一致的 EXE"
     assert (target / "_internal" / "static" / "index.html").is_file()
     assert (target / "docs" / "windows-desktop.md").is_file()
     assert (target / "VERSION").read_text(encoding="utf-8").strip() == VERSION

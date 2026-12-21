@@ -10,7 +10,7 @@ installer/Hephaestus.iss 使用 Inno Setup 6 构建 Windows 安装包。
 
 ## 构建前提
 
-1. 已构建 onedir 产物 dist\Hephaestus\Hephaestus.exe。
+1. 已构建 onedir 产物。2026-12-21 修复候选使用独立目录 `dist\workspace-release-2.0.2-rc.1\onedir\Hephaestus\Hephaestus.exe`；请勿误用历史 `dist\Hephaestus` 或旧 release-candidate。
 2. 已安装 Inno Setup 6.5 或更高版本，默认路径：
    %LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe。
 3. VERSION、app/version.py、desktop/__init__.py、build/version_info.txt 和
@@ -22,11 +22,11 @@ installer/Hephaestus.iss 使用 Inno Setup 6 构建 Windows 安装包。
 
     & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\Hephaestus.iss
 
-发布候选构建到独立目录时，用 PayloadDir 指向候选 onedir，并用绝对路径指定输出目录：
+修复候选构建到独立目录时，用 PayloadDir 指向本轮 onedir，并用绝对路径指定输出目录：
 
-    & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" /Qp "/DPayloadDir=$PWD\dist\release-candidate\v2.0.2-rc.1\onedir\Hephaestus" "/O$PWD\dist\release-candidate\v2.0.2-rc.1\installer" installer\Hephaestus.iss
+    & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" /Qp "/DPayloadDir=$PWD\dist\workspace-release-2.0.2-rc.1\onedir\Hephaestus" "/O$PWD\dist\workspace-release-2.0.2-rc.1\installer" installer\Hephaestus.iss
 
-输出：`dist\release-candidate\v2.0.2-rc.1\installer\Hephaestus-Setup-2.0.2-rc.1.exe`。候选产物不复制到 `dist\installer`，也不覆盖历史 Release 资产。
+输出：`dist\workspace-release-2.0.2-rc.1\installer\Hephaestus-Setup-2.0.2-rc.1.exe`。安装包会嵌入当前 `docs\windows-desktop.md`，因此修改该文档后必须重建安装包并重新核对 SHA256。候选产物不复制到 `dist\installer`，也不覆盖历史 V2.0.0/v1.3.0 资产。安装/升级/卸载测试优先读取 `dist\workspace-release-2.0.2-rc.1\`，也可由 `HEPHAESTUS_TEST_ONEDIR` / `HEPHAESTUS_TEST_INSTALLER` 显式指定；执行前核对构建时间、安装后 EXE SHA 是否等于本轮 onedir EXE，避免验证旧产物。
 
 ## 设计要点
 

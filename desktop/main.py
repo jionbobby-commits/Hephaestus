@@ -379,6 +379,11 @@ def run_window(args: argparse.Namespace) -> int:
 
     import webview  # 仅在窗口模式导入；此时已确认运行时可用的概率最高
 
+    # pywebview 默认会静默取消所有 WebView2 下载。附件下载和批量导出使用
+    # 浏览器 blob 下载；启用后由 pywebview 弹出系统“另存为”对话框并写入
+    # 用户选择的路径。必须在窗口启动前设置。
+    webview.settings["ALLOW_DOWNLOADS"] = True
+
     guard = SingleInstance()
     if not guard.acquire():
         LOGGER.info("检测到已有实例，放弃重复启动")
