@@ -1,5 +1,18 @@
 # 更新记录
 
+## V3.0 开发中（未发布，2026-12-22）
+
+### 已有源码/设计增量
+
+- 新增内部只读 AI 工具层 `app/v2/ai/tools.py`：`search_notes`、`get_note`、`list_tags`，经既有 `SqlAlchemyDataPort` 读取正常笔记；要求显式允许列表，空授权不暴露工具，限制参数/结果长度，不返回 HTML/附件二进制。
+- 新增 `tests/test_v2_ai_tools.py` 的隔离内存 SQLite 单测；实际 19 passed（0.74s），含工具层的六个定向套件 106 passed、1 skipped、2 warnings（8.12s）；完整 `pytest -q` 240 passed、1 skipped、2 warnings（275.49s），沿用已有 V2 候选包做安装包回归，未重建或发布新候选。`compileall` 与现有四个前端脚本 `node --check` 通过。
+- 新增 `docs/v3/` 架构审计、平台路线、AI/密钥安全、工具治理、同步边界与实施计划；开发分支为 `feat/v3-ai-tools-foundation`，基线 `b3ef124`。
+
+### 状态边界
+
+- 这是开发中的内部基础，不是 V3 发布。工具尚未交给 Provider/聊天模型，未改前端、HTTP API、桌面桥或数据库 schema；没有用户可用的 AI 读写、审批、审计、撤销、移动原生客户端或同步功能。
+- 真实用户数据库未写入/迁移；V2.0.2-rc.1 版本号、稳定 V2.0.0 下载与既有预发布资产保持不变。下一阶段先做 Provider 只读接入与真实能力验证，写入需先落持久迁移和治理。
+
 ## V2.0.2-rc.1 修复候选（2026-12-21，替换同名 Pre-release 资产）
 
 ### 修复与重建

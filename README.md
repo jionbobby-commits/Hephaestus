@@ -21,6 +21,8 @@ V2.0.0 安装包大小为 22,645,118 字节，SHA256 为 `D8CB302E652EB40915FD96
 
 2026-12-21 重建的 V2.0.2-rc.1 修复候选更新了已有 GitHub Pre-release 的安装包、便携版、单文件版和校验文件；准确大小与 SHA256 以 [SHA256SUMS.txt](https://github.com/jionbobby-commits/Hephaestus/releases/download/v2.0.2-rc.1/SHA256SUMS.txt) 和[候选发布说明](docs/release-notes-2.0.2.md)为准。该版本仍是预发布候选，不是稳定版；公开稳定下载仍为 V2.0.0。
 
+> **V3.0 开发中，尚未发布。** 目前只有架构/平台/安全/同步设计与内部只读 AI 工具首片（显式授权、尚未接入聊天/API/UI），不能当作已有移动客户端、同步或 AI 读写功能。Android/Linux/iOS 方案与实施门见 [V3.0 开发基线](docs/v3/README.md)；稳定下载与既有资产不变。
+
 ## 工作台
 
 当前源码使用三栏布局，宽窗口并排显示，窄窗口可在列表和编辑区间切换。
@@ -90,6 +92,7 @@ python -m venv .venv
 Web 地址为 http://127.0.0.1:8000 ，接口文档位于 `/docs`。测试和开发时请使用独立数据目录。
 
 - [开发与 Windows 构建指南](docs/DEVELOPMENT.md)
+- [V3.0 开发基线与架构审计](docs/v3/README.md)
 - [路线图](docs/ROADMAP.md)
 - [贡献指南](CONTRIBUTING.md)
 - [问题反馈](https://github.com/jionbobby-commits/Hephaestus/issues)
