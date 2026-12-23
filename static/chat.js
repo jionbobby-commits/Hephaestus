@@ -218,6 +218,14 @@
       clientId: source.client_id || '',
       sequence: Number(source.sequence) || 0,
       optimistic: Boolean(source.optimistic),
+      toolEvents: Array.isArray(source.toolEvents) ? source.toolEvents
+        .filter(entry => entry && typeof entry === 'object')
+        .map(entry => ({
+          tool: String(entry.tool || 'unknown'),
+          label: String(entry.label || '正在调用工具').slice(0, 80),
+          status: entry.status === 'done' || entry.status === 'failed' ? entry.status : 'running',
+          summary: String(entry.summary || '').slice(0, 200),
+        })) : [],
     };
   }
 
@@ -225,6 +233,10 @@
     const list = (Array.isArray(messages) ? messages : []).map(message => ({ ...message }));
     const replaceAt = (position, message) => {
       const normalized = { ...normalizeMessage(message), optimistic: false };
+      const previous = position >= 0 && position < list.length ? list[position] : null;
+      if (previous && Array.isArray(previous.toolEvents) && previous.toolEvents.length) {
+        normalized.toolEvents = previous.toolEvents.map(entry => ({ ...entry }));
+      }
       if (position >= 0 && position < list.length) list.splice(position, 1, normalized);
       else list.push(normalized);
     };
@@ -233,6 +245,11 @@
       for (let i = list.length - 1; i >= 0; i -= 1) if (list[i].role === 'assistant') return i;
       return -1;
     };
+    const findProgressTarget = () => {
+      const position = list.findIndex(message => message.id === event.message_id);
+      return position >= 0 ? position : findLastAssistant();
+    };
+    const safeToolName = name => ['search_notes', 'get_note', 'list_tags'].includes(name) ? name : 'unknown';
     if (!event || typeof event !== 'object') return { messages: list, streaming: true, finished: false };
     if (event.type === 'start') {
       const user = event.user_message;
@@ -245,6 +262,37 @@
         const pending = list.findIndex(message => message.role === 'assistant' && message.optimistic);
         const target = pending >= 0 ? pending : findLastAssistant();
         replaceAt(target, assistant);
+      }
+      return { messages: list, streaming: true, finished: false };
+    }
+    if (event.type === 'tool_start') {
+      const position = findProgressTarget();
+      if (position >= 0) {
+        const trace = (list[position].toolEvents || []).map(entry => ({ ...entry }));
+        trace.push({
+          tool: safeToolName(event.tool), label: String(event.label || '正在调用工具').slice(0, 80),
+          status: 'running', summary: '',
+        });
+        list[position] = { ...list[position], toolEvents: trace };
+      }
+      return { messages: list, streaming: true, finished: false };
+    }
+    if (event.type === 'tool_result') {
+      const position = findProgressTarget();
+      if (position >= 0) {
+        const trace = (list[position].toolEvents || []).map(entry => ({ ...entry }));
+        const ok = event.ok === true;
+        const update = {
+          status: ok ? 'done' : 'failed',
+          summary: String(event.summary || (ok ? '已完成' : '工具未完成')).slice(0, 200),
+        };
+        let running = -1;
+        for (let i = trace.length - 1; i >= 0; i -= 1) {
+          if (trace[i].status === 'running' && trace[i].tool === event.tool) { running = i; break; }
+        }
+        if (running >= 0) trace[running] = { ...trace[running], ...update };
+        else trace.push({ tool: safeToolName(event.tool), label: '只读工具', ...update });
+        list[position] = { ...list[position], toolEvents: trace };
       }
       return { messages: list, streaming: true, finished: false };
     }
@@ -307,7 +355,7 @@
       'chatWorkspace', 'chatSide', 'assistantBtn', 'chatCloseBtn', 'chatNewBtn', 'chatConvList',
       'chatPersonaBtn', 'chatProviderBtn', 'chatRefreshBtn', 'chatMenuBtn', 'chatTitle', 'chatMeta',
       'chatProviderSel', 'chatModelSel', 'chatArchiveBtn', 'chatRenameBtn', 'chatDeleteBtn', 'chatNotice', 'chatMessages',
-      'chatEmpty', 'chatEmptyNew', 'chatInput', 'chatStatus', 'chatStopBtn', 'chatSendBtn',
+      'chatEmpty', 'chatEmptyNew', 'chatInput', 'chatToolSummary', 'chatStatus', 'chatStopBtn', 'chatSendBtn',
       'personaModal', 'personaName', 'personaStyle', 'personaLength', 'personaPrompt', 'personaCount',
       'personaPreview', 'personaResetBtn', 'personaSaveBtn', 'personaStatus',
       'providerModal', 'providerList', 'providerForm', 'providerKind', 'providerLabel', 'providerBaseUrl',
@@ -315,6 +363,7 @@
       'providerHint',
     ].forEach(id => { E[id] = byId(id); });
     if (!E.chatWorkspace || !E.assistantBtn) return null;
+    const toolInputs = Array.from(document.querySelectorAll('[data-chat-tool]'));
 
     const state = {
       port: null,
@@ -362,6 +411,33 @@
 
     function clearNotice() { if (E.chatNotice) { E.chatNotice.hidden = true; E.chatNotice.textContent = ''; } }
 
+    function selectedTools() {
+      return toolInputs
+        .filter(input => input.checked && ['search_notes', 'get_note', 'list_tags'].includes(input.value))
+        .map(input => input.value);
+    }
+
+    function updateToolSummary() {
+      if (!E.chatToolSummary) return;
+      const count = selectedTools().length;
+      E.chatToolSummary.textContent = count ? '已选 ' + count + ' 项（仅下一轮）' : '默认不授权';
+    }
+
+    function withTransientProgress(messages) {
+      const previous = new Map((state.messages || [])
+        .filter(message => message && message.id && Array.isArray(message.toolEvents) && message.toolEvents.length)
+        .map(message => [message.id, message.toolEvents.map(entry => ({ ...entry }))]));
+      return (messages || []).map(message => {
+        const trace = message && previous.get(message.id);
+        return trace ? { ...message, toolEvents: trace } : message;
+      });
+    }
+
+    function resetTools() {
+      toolInputs.forEach(input => { input.checked = false; });
+      updateToolSummary();
+    }
+
     function selectedProvider() {
       return state.providers.find(provider => provider.id === state.providerId) || null;
     }
@@ -384,6 +460,7 @@
       E.chatSendBtn.disabled = state.streaming || !hasProvider || archived;
       E.chatStopBtn.hidden = !state.streaming;
       E.chatInput.disabled = state.streaming || archived;
+      toolInputs.forEach(input => { input.disabled = state.streaming || archived; });
       updateStatus(state.streaming ? (state.stopRequested ? '正在停止…' : '正在生成…') : (archived ? '该对话已归档，取消归档后可继续' : (hasProvider ? '就绪' : '请先配置 AI')), state.streaming ? 'busy' : '');
     }
 
@@ -417,6 +494,20 @@
         else bubble.textContent = message.content || '';
         if (message.status === 'streaming') bubble.classList.add('typing-cursor');
         body.appendChild(bubble);
+        if (message.role === 'assistant' && Array.isArray(message.toolEvents) && message.toolEvents.length) {
+          const trace = document.createElement('div');
+          trace.className = 'msg-tools';
+          trace.setAttribute('aria-label', '本轮只读工具记录（不随对话保存）');
+          for (const entry of message.toolEvents) {
+            const line = document.createElement('div');
+            line.className = 'msg-tool ' + (entry.status === 'done' || entry.status === 'failed' ? entry.status : 'running');
+            line.textContent = entry.status === 'running'
+              ? entry.label
+              : (entry.summary || (entry.status === 'done' ? '已完成' : '工具未完成'));
+            trace.appendChild(line);
+          }
+          body.appendChild(trace);
+        }
         const meta = document.createElement('div');
         meta.className = 'msg-meta';
         const label = document.createElement('span');
@@ -622,7 +713,7 @@
         const detail = await state.port.getAIConversation(id, { pageSize: 200 });
         state.conversationId = id;
         state.conversation = detail.conversation;
-        state.messages = detail.messages || [];
+        state.messages = withTransientProgress(detail.messages || []);
         state.providerId = detail.conversation.providerId || state.providerId;
         state.model = detail.conversation.model || '';
         renderProviderOptions();
@@ -774,11 +865,14 @@
       if (!conversation) return;
       const provider = selectedProvider();
       if (!provider) { showNotice('请先添加一个 AI 配置。', { error: true }); return; }
+      const allowedTools = selectedTools();
+      const toolGrant = allowedTools.length ? { allowed_tools: allowedTools } : {};
       clearNotice();
       state.streaming = true;
       state.finished = false;
       state.stopRequested = false;
       state.abort = new AbortController();
+      resetTools();
       updateComposer();
       const clientId = uid('c');
       if (regenerateMessageId) {
@@ -794,9 +888,11 @@
         const response = regenerateMessageId
           ? await state.port.regenerateAIMessage(conversation.id, regenerateMessageId, {
             message_id: regenerateMessageId, stream: true,
+            ...toolGrant,
           }, { signal: state.abort.signal })
           : await state.port.sendAIMessage(conversation.id, {
             content: text, client_message_id: clientId, stream: true,
+            ...toolGrant,
           }, { signal: state.abort.signal });
         await consumeStream(response);
         if (!state.finished) {
@@ -828,7 +924,7 @@
           state.port.getAIConversation(state.conversationId, { pageSize: 200 }).then(detail => {
             if (!state.streaming && detail && detail.conversation) {
               state.conversation = detail.conversation;
-              state.messages = detail.messages || state.messages;
+              state.messages = withTransientProgress(detail.messages || state.messages);
               renderMessages();
               renderHeader();
             }
@@ -1191,6 +1287,7 @@
       }
     });
     E.chatSendBtn.addEventListener('click', sendCurrent);
+    toolInputs.forEach(input => input.addEventListener('change', updateToolSummary));
     E.chatStopBtn.addEventListener('click', stopGeneration);
     E.chatInput.addEventListener('input', autoGrow);
     E.chatInput.addEventListener('keydown', event => {
@@ -1277,6 +1374,7 @@
     });
 
     state.initialised = true;
+    updateToolSummary();
     return {
       open: openChat, close: closeChat, state,
       renderMarkdown, applyChatEvent, personaPreview,

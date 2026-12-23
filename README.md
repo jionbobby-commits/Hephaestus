@@ -21,7 +21,7 @@ V2.0.0 安装包大小为 22,645,118 字节，SHA256 为 `D8CB302E652EB40915FD96
 
 2026-12-21 重建的 V2.0.2-rc.1 修复候选更新了已有 GitHub Pre-release 的安装包、便携版、单文件版和校验文件；准确大小与 SHA256 以 [SHA256SUMS.txt](https://github.com/jionbobby-commits/Hephaestus/releases/download/v2.0.2-rc.1/SHA256SUMS.txt) 和[候选发布说明](docs/release-notes-2.0.2.md)为准。该版本仍是预发布候选，不是稳定版；公开稳定下载仍为 V2.0.0。
 
-> **V3.0 开发中，尚未发布。** 目前只有架构/平台/安全/同步设计与内部只读 AI 工具首片（显式授权、尚未接入聊天/API/UI），不能当作已有移动客户端、同步或 AI 读写功能。Android/Linux/iOS 方案与实施门见 [V3.0 开发基线](docs/v3/README.md)；稳定下载与既有资产不变。
+> **V3.0 开发中，尚未发布。** `feat/v3-ai-tools-foundation` 已接入受控只读工具调用：用户可在下一轮聊天中显式勾选 `search_notes`、`get_note`、`list_tags` 的子集，默认不授权、不暴露工具，工具不写笔记且不返回附件内容。当前仅验证协议适配器、确定性 fake transport 与本机模拟端点，真实 Ollama/付费模型与 Android 原生构建仍未验收；没有 AI 写入/批准/审计/撤销、移动原生客户端或同步。详见 [V3.0 开发基线](docs/v3/README.md)与[本轮报告](docs/v3/reports/2026-12-23-ai-tool-calling-android-validation.md)；稳定下载与既有资产不变。
 
 ## 工作台
 
@@ -46,6 +46,7 @@ V2.0.0 安装包大小为 22,645,118 字节，SHA256 为 `D8CB302E652EB40915FD96
 - V2 数据模式支持附件添加、列表、下载、移除及桌面附件维护入口。
 - Markdown / TXT 导入，批量导出 Markdown、附件和 JSON 元数据 ZIP。
 - 桌面备份与恢复，Web 模式提供备份创建和校验。Windows AI 工作区提供会话、模型选择和助手人格。在线服务需由用户配置。
+- 开发分支提供受控只读 AI 工具调用（单轮显式授权、过程可见、默认关闭）；未包含在已发布的 V2 安装包中。
 
 ## Windows 安装与升级
 

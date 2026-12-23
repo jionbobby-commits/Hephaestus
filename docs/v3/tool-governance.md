@@ -1,10 +1,10 @@
 # V3 工具契约与写入治理设计
 
-> 当前已实现并可执行的是 `app/v2/ai/tools.py` 的三个只读工具及其单元测试。它们是未来 Agent 的内部积木，不是已上线的聊天功能。写入工具、批准、审计与撤销只有设计，没有代码/表/迁移/API。
+> **2026-12-23 状态：** 三个只读工具已接入受控 Provider 循环和现有聊天 UI（单轮显式授权、默认关闭）。仍是开发分支源码功能，不含写入工具、持久批准、审计与撤销；这些只有设计，没有代码/表/迁移/API。完整证据与限制见[本轮报告](reports/2026-12-23-ai-tool-calling-android-validation.md)。
 
-## 1. 本次实际实现：受限只读工具层
+## 1. 已实现的受限只读工具层与聊天接入
 
-位置：`app/v2/ai/tools.py`。依赖既有 `SqlAlchemyDataPort` 读取，不新增数据库模型，不改前端、Bridge、HTTP 路由、现有 Provider 适配器或人格。调用者必须提供不可省略的关键字参数 `allowed_tools`。
+基础服务位于 `app/v2/ai/tools.py`，依赖既有 `SqlAlchemyDataPort` 读取，不新增数据库模型。2026-12-23 在 `app/v2/ai/adapters.py`、`app/v2/ai/tool_calling.py`、`app/v2/ai/chat.py` 接入受控工具调用，并在既有 `static/chat.js` 聊天面板加入勾选和瞬时轨迹；同步更新 `app/v2/ai/persona.py` 的真实权限说明。各层调用者必须提供不可省略的 `allowed_tools`，模型不能修改它。
 
 ```python
 service = NoteToolService(port)
@@ -13,7 +13,7 @@ definitions = service.definitions(allowed_tools=grant)
 result = service.execute('search_notes', {'query': '项目'}, allowed_tools=grant)
 ```
 
-`definitions(...)` 按稳定顺序返回已授予工具的 Pydantic JSON schema/说明/风险；`ToolDefinition.for_openai()` 生成 `{type: function, function: {name, description, parameters}}`。`execute(...)` 返回 `ToolResult`；模型角色消息序列化用 `to_model_content()`。内部可调用不代表 Provider 已经收到这些定义。
+`definitions(...)` 按稳定顺序返回已授予工具的 Pydantic JSON schema/说明/风险；`ToolDefinition.for_openai()` 生成 OpenAI-compatible `{type: function, function: {name, description, parameters}}`，Ollama 使用对应原生工具结构。`execute(...)` 返回 `ToolResult`；模型角色消息序列化用 `to_model_content()`。`SendMessageRequest` / `RegenerateRequest` 的 `allowed_tools` 默认空、最多 3 个且不可重复；`ChatService` 只把当轮显式授权传给循环。Provider 仅收到已授予集合；空授权不发定义、不执行工具。
 
 ### 1.1 工具与参数
 
@@ -35,13 +35,21 @@ result = service.execute('search_notes', {'query': '项目'}, allowed_tools=gran
 - `ToolCallRequest` 只是模型调用的形状假设，其参数从不被信任。参数必须为 JSON 对象，Pydantic 校验类型/边界/额外字段；失败返回通用 `invalid_arguments`，不回显恶意输入。
 - 错误：`note_not_found`、`invalid_reference`、`storage_error`。DataPort/SQLAlchemy 细节不返回给模型；意外 `RuntimeError` 等编程错误会继续抛出，不被伪装成用户可恢复的工具失败。
 - 工具不写库，也不改 revision/时间戳。`ToolRisk` 中 write/destructive 仅为未来分类预留，当前不会执行。
-- 真实用户数据未进入这些测试；新测试使用内存 SQLite 和虚构笔记。**已执行：** `tests/test_v2_ai_tools.py` 19 passed / 0.74s；加既有 AI/DataPort/契约六个套件 106 passed、1 skipped、2 warnings / 8.12s。尚未验证 Provider tool loop、真实模型输出、网络/HTTP 集成。
+- 真实用户数据未进入这些测试；工具相关测试使用内存 SQLite 和虚构笔记。2026-12-22 基础层首片实际为 `tests/test_v2_ai_tools.py` 19 passed；2026-12-23 最终测试见[本轮报告](reports/2026-12-23-ai-tool-calling-android-validation.md)。
+
+### 1.3 Provider 循环和界面（2026-12-23）
+
+- OpenAI-compatible：请求使用 `tools`，工具轮为非流式；解析唯一非空 ID、函数名与 JSON 对象参数，回传 assistant `tool_calls` 与 `tool_call_id`。Ollama：请求原生 `/api/chat`、`stream:false`，每轮核对已安装模型，回传原生 assistant 工具消息与 `tool_name`。没有把两种协议当作完全相同的结构，也未声称覆盖所有网关或真实模型。
+- 只读循环预算默认：最多 4 轮工具请求、每轮最多 4 个调用、单个结果最多 16,000 字符、上下文最多 64,000 字符、总超时 30 秒；上下文/超时越界、参数畸形、重复工具签名、越权/未知工具、结果过大均停止或回传有界安全错误。终止条件包括最终纯文本、取消、超时或安全失败；不盲目重试工具。
+- `NoteToolService` 只接收名称与参数，实际读取由既有 DataPort owner 执行。工具返回作为数据消息进入上下文，不能改变 grant、审批或系统指令。意外执行错误仅给模型安全错误，日志只记录最小类型信息，不写正文或密钥。`persona.py` 已允许本轮授予范围内的只读查询，同时明确不能读附件内容或执行其他操作。
+- 聊天 UI 只有下一轮显式勾选（搜索笔记、读取笔记、标签列表）、默认不授权、发送后复位；显示运行/完成/失败瞬时轨迹与最终文本。轨迹不持久化、不保存为来源卡片/审计记录；持久治理仍是后续工作。
+- **已执行的实际验收：** 真实本地桌面源码窗口（pywebview/WebView2）+ 实际 FastAPI 与隔离 SQLite + 确定性本地 HTTP 模拟端点。选择 `list_tags` 时，模拟端点实际看到第一轮 `tools:[list_tags]`，第二轮 assistant 工具消息与 tool 结果，第三轮无授权请求 `tools:[]`；界面有瞬时进度/完成摘要、最终回答和无授权无轨迹，发送后归零，原生关闭正常。Provider 明确标成“联调模拟端点（非真实模型）”，**不是真实 Ollama**；本机没有可用 Ollama 进程/模型。
 
 ## 2. 未来工具集：类型固定，读写分离
 
 | 目标工具 | 类别 | 论点/契约建议 | 关键限制 |
 | --- | --- | --- | --- |
-| `search_notes` / `get_note` / `list_tags` | read | 如上 | 已实现内部版本；未来只从显式会话 grant 生成定义 |
+| `search_notes` / `get_note` / `list_tags` | read | 如上 | 已实现并从当轮显式 grant 生成定义；写入/审批/持久审计仍未实现 |
 | `summarize_note` | read 辅助/非落库 | 对已选/已读笔记生成摘要/要点；返回带源 note ID+revision 的建议文本 | 发送正文给 Provider 需读权限；不要把摘要伪称事实。保存摘要只能另走 create 新草稿确认 |
 | `create_note` | write | 仅创建**新草稿**；模型提出标题/结构化正文/分类/标签，服务器用 canonical renderer 生成 text/html | 不覆盖旧笔记；先提案、后确认；结果 ID/revision 明确，可撤销 |
 | `update_note` | write/较高影响 | 目标 ID、`base_revision`、fields/替换范围；服务器生成字段级 diff | 必须基于已确认 revision；源已变化 → 冲突，不自动覆盖、不静默 rebase；text/html 由 owner 同步生成 |
@@ -101,9 +109,9 @@ result = service.execute('search_notes', {'query': '项目'}, allowed_tools=gran
 
 撤销本身是显式用户动作，走权限/版本/审计；它不删除原审计或原提案，而追加 undo 事件/结果。若无法安全逆操作，显示冲突/影响，不强行覆盖。
 
-## 6. 验证计划（未来实现时）
+## 6. 已执行验证与后续门禁
 
-- 当前已过：19 个只读单测（schema/空授权/拒未授予/无写能力/无泄露参数错误/过滤分页/摘要边界/分段/回收站遮蔽/无读取副作用/存储异常/程序错误不被吞）。
-- Provider loop 接入时：无显式 grant 不发工具定义；只发送已授予定义；模型只请求不存在的写工具不会产生写入；解析失败/多工具/循环上限/超时/取消/流中断都停止并有安全状态；工具输出不会被当系统指令；提示注入不能改变 scope/确认。
+- 2026-12-22 基础层 19 个只读单测保留；2026-12-23 新增 `tests/test_v2_ai_tool_calling.py` 共 32 项，覆盖两协议序列化/解析、多轮多调用、最终无工具、默认无授权、重新生成 grant、畸形响应/参数、未知/未授予/重复/预算/上下文/结果过大、工具错误注入、取消与超时、最终长度/意外错误、人格边界与瞬时轨迹等。
+- 已过：没有显式 grant 时不发送工具定义、不执行，现有普通聊天/流式回归保留；模型请求未知或未授予工具只得到安全错误，无写入入口；终态、取消、超时和异常不留“生成中”。具体数量、真实桌面窗口与完整 pytest 结果见本轮报告。未验证真实 Provider 兼容性、真正流式工具参数增量或多供应商网关差异。
 - 写入持久化时：拒绝/过期后零笔记变化；重复确认只产生一次；并发确认一个赢；进程在事务前后崩溃无半写；源 revision 变化返回冲突且保留旧内容；标签/收藏/附件与 note revision 的一致性；预览与最终落盘 diff 一致；撤销成功/冲突/撤销本身可审计；恶意 HTML/巨大输入被拒或安全转义。
 - 迁移时：旧库只读/升级数据量/hash 对比；回滚/备份恢复；不修改真实用户库，全部先虚构库。真实 Provider 测试单独记录并遵守不发送真实笔记。

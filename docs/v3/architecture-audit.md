@@ -1,5 +1,7 @@
 # V3.0 现有架构审计（2026-12-22）
 
+> **2026-12-23 状态增量：** 原始只读审计保留作为基线；本轮新增受控只读工具循环与聊天 UI，两个 Provider 适配器的 tool-calling 路径只做 FakeTransport/本机模拟 HTTP 实测；无真实模型与 Android 原生验收。未实现写入/持久审批/审计/撤销。证据见[本轮报告](reports/2026-12-23-ai-tool-calling-android-validation.md)。
+
 > 范围：以稳定基线 `b3ef124`、V2.0.2-rc.1 当前工作树为只读依据。本文结合源码检查与只读子审计；除本文明确列出的本次实际测试外，不将历史测试数字、文档规划或静态推断写成已运行证据。真实用户数据库全程未写入。
 
 ## 1. 结论摘要
@@ -9,7 +11,7 @@
 - `static/` 有响应式 CSS，但不是移动 App：依赖经典全局脚本、桌面 DOM 和 `window.pywebview` 桥接。`mobile/` 只有本地数据内核及 Node 开发适配器，没有可安装的 Android/iOS 应用。
 - 当前 AI 只是会话聊天、人格、流式输出与 Provider 配置；聊天上下文没有笔记、附件、工具调用、审批、审计或撤销。传统 API 也没有用户身份认证，当前信任边界是本机单用户。
 - 当前存在单机 revision、前端 pending journal、备份恢复和显式迁移，但没有跨设备同步协议。revision 检查也尚非所有写操作的原子 CAS。
-- 本次交付的可执行 V3 首片是[只读笔记工具层](tool-governance.md)。它是内部可调用模块，尚未接入模型/API/UI，不构成完整 V3 发布。
+- 2026-12-22 首片是[只读笔记工具层](tool-governance.md)；2026-12-23 已接入受控 Provider 循环和现有聊天 UI（显式单轮授权、默认关闭、只读）。仍是开发分支源码验证，不是完整 V3 发布。
 
 ## 2. 运行架构与可复用边界
 
@@ -21,7 +23,7 @@
 | 附件/备份/导出/维护 | `app/v2/attachments.py`、`attachment_store.py`、`backup.py`、`note_export.py`、`attachment_maintenance.py` 等 | 可保留 Windows 能力；原生移动存储和后台限制需另实现/验证 |
 | 桌面原生桥 | `desktop/main.py` 的 `DesktopBridge`：内存 Capability、保存对话框、导出、附件维护、外部链接；`js_api=` 注入 | Windows 专属边界；AI API 目前依赖此桥取得 Capability |
 | 前端 | `static/index.html`、`style.css`、`workspace.css`、`chat.css`；经典脚本 `dataport.js → note-search.js → script.js → chat.js` | 可复用契约/交互经验；不能把桌面三栏直接缩成手机 UI |
-| AI | `app/v2/ai/` 会话、Provider、DPAPI 密钥、流式与安全中间件 | 保留适配器/密钥/中间件经验；工具调用与权限治理是新增层 |
+| AI | `app/v2/ai/` 会话、Provider、DPAPI 密钥、流式与安全中间件；新增只读工具循环与显式 grant | 保留普通聊天；只读循环已用假传输/模拟端点验收，真实模型/流式工具参数与写治理未实现 |
 | 移动基础 | `mobile/src/contracts.ts`、`schema.ts`、`sqlite.ts`、`node-sqlite.ts`、`dataport.ts`、附件格式/Node 适配器 | TS 契约与本地 DataPort 可作为移动候选内核，不能当现成 App |
 | 打包 | `build/Hephaestus.spec`、`installer/Hephaestus.iss` 只配置 Windows；`mobile/package.json` 只有 TypeScript/Node 类型 | Linux/macOS/Android/iOS 都需要各自真实构建链 |
 
@@ -40,8 +42,8 @@ Windows 数据默认位于 `%LOCALAPPDATA%\Hephaestus`（数据库 `hephaestus.d
 
 - 真实适配器只有两套：`app/v2/ai/adapters.py` 的 OpenAI-compatible（`/models`、`/chat/completions`，Bearer、非流式/SSE）与 Ollama（`/api/tags`、`/api/chat`，非流式/NDJSON）。`openai`、`deepseek`、`qwen`、`custom` 等都复用 OpenAI-compatible；`anthropic`、`gemini` 在契约枚举中存在，但当前抛 `unsupported_provider`。
 - `/providers/{id}/models` 与 `/test` 当前都走 `adapter.list_models`。模型列表成功不等于实际聊天、流式、工具调用、结构化输出或视觉能力已验证。
-- `app/v2/ai/chat.py` 的上下文只从当前会话的 Message 表取（历史限制为 30 条、24,000 字符）；旧版人格明确写不能读取笔记/附件。没有笔记进入 prompt 的路径。
-- AI 契约消息只有普通 role/content；adapter payload 没有 tools/tool_calls。无提案/批准/apply/audit/undo 路由或表。
+- `app/v2/ai/chat.py` 的普通聊天上下文从当前会话的 Message 表取（历史限制为 30 条、24,000 字符）；无工具授权时仍无笔记进入 prompt。2026-12-23 仅当本轮显式授权时经 `NoteToolService` 把受限只读结果作为 tool 消息回传，附件不在此路径。原审计描述的是改动前基线。
+- 2026-12-23 新增 `allowed_tools` 请求字段（最多 3 个不重复只读名）、适配器工具 payload 与 `tool_calls` 解析、多轮计预算循环与瞬时 SSE 轨迹；无附件读取、无提案/批准/apply/audit/undo 路由或新表。
 - `AISecurityMiddleware` 保护 `/api/v2/ai`：Host/Origin、Capability、SSRF/重定向/DNS pinning、请求体/限流等；它是进程级 API 边界，不是按笔记、按工具或按用户的授权。
 - 传统 `/notes`、`/api/state`、`/api/v2/notes|tags|settings|attachments|backup` 没有用户登录认证；只绑定回环并不构成可远程暴露的认证方案。
 

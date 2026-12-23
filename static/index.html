@@ -163,6 +163,15 @@
     <footer class="chat-composer">
       <div class="chat-compose-box">
         <textarea id="chatInput" rows="1" maxlength="20000" placeholder="输入消息，Enter 发送，Shift+Enter 换行" aria-label="消息输入"></textarea>
+        <details class="chat-tools">
+          <summary>只读工具 <span class="chat-tools-state" id="chatToolSummary">默认不授权</span></summary>
+          <div class="chat-tool-options" role="group" aria-label="为下一轮明确授权的只读工具">
+            <label><input type="checkbox" data-chat-tool value="search_notes"> 搜索笔记</label>
+            <label><input type="checkbox" data-chat-tool value="get_note"> 读取笔记</label>
+            <label><input type="checkbox" data-chat-tool value="list_tags"> 标签列表</label>
+            <span class="chat-tool-hint">仅授权下一轮所选操作；不开放写入、删除或附件读取。</span>
+          </div>
+        </details>
         <div class="chat-compose-actions">
           <span class="chat-status" id="chatStatus">就绪</span>
           <button class="chat-stop" id="chatStopBtn" type="button" hidden>停止生成</button>

@@ -1,17 +1,23 @@
 # 更新记录
 
-## V3.0 开发中（未发布，2026-12-22）
+## V3.0 开发中（未发布，2026-12-23 更新）
 
-### 已有源码/设计增量
+### 受控只读工具调用（开发分支）
 
-- 新增内部只读 AI 工具层 `app/v2/ai/tools.py`：`search_notes`、`get_note`、`list_tags`，经既有 `SqlAlchemyDataPort` 读取正常笔记；要求显式允许列表，空授权不暴露工具，限制参数/结果长度，不返回 HTML/附件二进制。
-- 新增 `tests/test_v2_ai_tools.py` 的隔离内存 SQLite 单测；实际 19 passed（0.74s），含工具层的六个定向套件 106 passed、1 skipped、2 warnings（8.12s）；完整 `pytest -q` 240 passed、1 skipped、2 warnings（275.49s），沿用已有 V2 候选包做安装包回归，未重建或发布新候选。`compileall` 与现有四个前端脚本 `node --check` 通过。
-- 新增 `docs/v3/` 架构审计、平台路线、AI/密钥安全、工具治理、同步边界与实施计划；开发分支为 `feat/v3-ai-tools-foundation`，基线 `b3ef124`。
+- `app/v2/ai/tool_calling.py` 将既有 `search_notes`、`get_note`、`list_tags` 接入聊天：每条发送/重新生成请求单独携带 `allowed_tools`，最多 3 个、不可重复，默认空授权保留原普通聊天。候选工具定义只发送当轮显式授予集合；不提供写入、附件内容、文件系统、数据库或秘密访问工具。
+- OpenAI-compatible 适配器使用非流式标准 `tools` / `tool_calls` / `tool_call_id` 回传；Ollama 适配器使用原生 `/api/chat` 工具消息并在每轮核对已安装模型。工具循环支持多轮、多调用、取消、整轮超时、轮次/单轮数量/结果长度/上下文上限、重复调用保护、参数/响应结构校验与安全错误；最终纯文本经既有 SSE 送回。执行只读工具不修改笔记 revision 或数据库内容。
+- 聊天 UI 增加“只读工具”显式勾选区与本轮瞬时进度轨迹（运行/完成/失败、失败安全说明），下一轮发送后复位且状态不写入会话；无授权时进度不存在。修复元素缓存遗漏导致的授权摘要不刷新，并将人格安全规则更新为“仅本轮显式提供且授予的只读工具可读取笔记/标签，不能读取附件内容或执行其他操作”。
+- 新增 `tests/test_v2_ai_tool_calling.py` 32 项隔离测试，覆盖两种协议、多轮/多工具、无授权、取消、超时、畸形响应、越权/未授予、重复、超限、注入式工具错误与成功流；`tests/frontend/chat.test.cjs` 9 项含授权摘要 DOM 回归。最终完整回归与真实桌面窗口模拟端点证据见[本轮报告](docs/v3/reports/2026-12-23-ai-tool-calling-android-validation.md)。
 
-### 状态边界
+### 验证边界与 Android 预检
 
-- 这是开发中的内部基础，不是 V3 发布。工具尚未交给 Provider/聊天模型，未改前端、HTTP API、桌面桥或数据库 schema；没有用户可用的 AI 读写、审批、审计、撤销、移动原生客户端或同步功能。
-- 真实用户数据库未写入/迁移；V2.0.2-rc.1 版本号、稳定 V2.0.0 下载与既有预发布资产保持不变。下一阶段先做 Provider 只读接入与真实能力验证，写入需先落持久迁移和治理。
+- 本机无可用 Ollama 进程/命令（11434 未监听），未下载模型、未调用付费 API 或真实密钥；实际 pywebview/WebView2 窗口 + FastAPI + 隔离 SQLite 使用明确标注“非真实模型”的确定性本地模拟端点验收，不等于真实模型兼容性。未重建或发布 Windows EXE/安装包/Release，V2.0.0 与 V2.0.2-rc.1 资产不变。
+- 独立临时目录仅完成 Capacitor 9.2.1 壳生成探针；`assembleDebug` 因缺 Java/JDK（`JAVA_HOME` 未设置）失败，无 Android SDK/设备/模拟器。原生 SQLite 事务、附件与 Android Keystore 均未验证，正式 `mobile/` 未改；Node 24 宿主侧 DataPort 重开/回滚/附件读回仅作基线，不复述为 Android 结果。
+
+### 前序基础（2026-12-22）
+
+- 初始只读工具层 `app/v2/ai/tools.py`、19 项单元测试及架构/平台/安全/工具/同步设计保留为历史基础；当时内部工具尚未接入 Provider/UI，完整回归为 240 passed、1 skipped、2 warnings。
+- 真实用户数据库未写入/迁移；开发分支 `feat/v3-ai-tools-foundation` 基线 `b3ef124`，不合并 main。写入能力仍需持久迁移、提案批准、审计与撤销治理。
 
 ## V2.0.2-rc.1 修复候选（2026-12-21，替换同名 Pre-release 资产）
 

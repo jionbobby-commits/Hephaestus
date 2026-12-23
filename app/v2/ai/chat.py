@@ -15,10 +15,14 @@ from typing import Callable, Iterator
 
 from sqlalchemy.orm import Session
 
-from app.v2.ai.adapters import ResolvedProvider
+from app.v2.ai.adapters import ProviderMessage, ResolvedProvider
 from app.v2.ai.errors import AIError
 from app.v2.ai.persona import compose_system_prompt
 from app.v2.ai.service import AIProviderService
+from app.v2.ai.tool_calling import (
+    ToolLoopBudget, ToolLoopCancelled, ToolLoopResult, run_tool_loop,
+)
+from app.v2.ai.tools import NoteToolService
 from app.v2.contracts import (
     AIChatMessage,
     AIChatUsage,
@@ -68,6 +72,9 @@ class _Turn:
     # count is decremented exactly once.
     release_guard: threading.Lock = field(default_factory=threading.Lock, repr=False)
     released: bool = field(default=False, repr=False)
+    # Per-request read-only grant. Empty keeps the original streaming path and
+    # exposes no tool definitions to the provider at all.
+    allowed_tools: tuple[str, ...] = ()
 
 
 class ChatService:
@@ -78,11 +85,13 @@ class ChatService:
         *,
         session_factory: Callable[[], Session] | None = None,
         platform: str = "web",
+        tool_budget: ToolLoopBudget | None = None,
     ) -> None:
         self.port = port
         self.providers = providers
         self.session_factory = session_factory
         self.platform = platform
+        self.tool_budget = tool_budget or ToolLoopBudget()
         # FastAPI builds ChatService per request, while a generation is driven
         # from the streaming request's thread and stopped from a separate
         # request. Cancellation events and conversation locks therefore have to
@@ -145,14 +154,14 @@ class ChatService:
         return result
 
     def regenerate(self, conversation_id: str, payload: RegenerateRequest) -> ChatReply:
-        turn = self._begin_regenerate(conversation_id, payload.message_id)
+        turn = self._begin_regenerate(conversation_id, payload.message_id, tuple(payload.allowed_tools))
         try:
             return self._run_sync(turn)
         finally:
             self._release(turn)
 
     def stream_regenerate(self, conversation_id: str, payload: RegenerateRequest) -> Iterator[str]:
-        turn = self._begin_regenerate(conversation_id, payload.message_id)
+        turn = self._begin_regenerate(conversation_id, payload.message_id, tuple(payload.allowed_tools))
         result = self._stream(turn)
         weakref.finalize(result, self._release, turn)
         return result
@@ -213,6 +222,7 @@ class ChatService:
                             system_prompt=conversation.system_prompt,
                             lock=lock,
                             idempotent=True,
+                            allowed_tools=tuple(payload.allowed_tools),
                         )
                     if assistant is None or assistant.role != "assistant":
                         assistant = self.port.append_message(
@@ -227,6 +237,7 @@ class ChatService:
                         adapter=adapter,
                         system_prompt=system_prompt,
                         lock=lock,
+                        allowed_tools=tuple(payload.allowed_tools),
                     )
             user = self.port.append_message(
                 conversation_id,
@@ -252,12 +263,13 @@ class ChatService:
                 adapter=adapter,
                 system_prompt=system_prompt,
                 lock=lock,
+                allowed_tools=tuple(payload.allowed_tools),
             )
         except Exception:
             self._release_lock(conversation_id, lock)
             raise
 
-    def _begin_regenerate(self, conversation_id: str, message_id: str) -> _Turn:
+    def _begin_regenerate(self, conversation_id: str, message_id: str, allowed_tools: tuple[str, ...] = ()) -> _Turn:
         lock = self._acquire_or_busy(conversation_id)
         try:
             conversation = self.port.get_conversation(conversation_id)
@@ -289,6 +301,7 @@ class ChatService:
                 adapter=adapter,
                 system_prompt=system_prompt,
                 lock=lock,
+                allowed_tools=allowed_tools,
             )
         except Exception:
             self._release_lock(conversation_id, lock)
@@ -316,6 +329,8 @@ class ChatService:
             if assistant.status == "stopped" or assistant.id in self._active_ids():
                 return self._reply(port, turn, assistant)
             context = self._context(port, turn)
+            if turn.allowed_tools:
+                return self._run_tools_sync(port, turn, context)
             assistant = port.update_message(assistant.id, status="streaming")
             content: list[str] = []
             total_chars = 0
@@ -383,6 +398,166 @@ class ChatService:
             finally:
                 self._unregister(turn)
 
+    def _run_tools_sync(self, port, turn: _Turn, context) -> ChatReply:
+        """Bounded sync tool loop. The assistant row only receives the final answer."""
+        assistant = port.update_message(turn.assistant_message.id, status="streaming")
+        cancel = self._register(turn)
+        try:
+            with self.providers.call_slot():
+                result = self._collect_tool_result(port, turn, context, cancel)
+            if cancel.is_set():
+                assistant = port.update_message(assistant.id, content="", status="stopped")
+                return self._reply(port, turn, assistant)
+            assistant = port.update_message(
+                assistant.id, content=result.content, status="complete"
+            )
+            return self._reply(
+                port, turn, assistant,
+                finish_reason=result.finish_reason, usage=result.usage,
+            )
+        except ToolLoopCancelled:
+            assistant = port.update_message(assistant.id, content="", status="stopped")
+            return self._reply(port, turn, assistant)
+        except AIError as exc:
+            port.update_message(
+                assistant.id, content="", status="error", error_code=exc.code
+            )
+            raise
+        except Exception as exc:  # noqa: BLE001 - provider/tool boundary
+            # Deliberately no traceback: nested HTTP/JSON exceptions can contain
+            # provider bodies. Persist only an allow-listed error code.
+            logger.warning(
+                "AI tool loop failed conversation=%s message=%s reason=%s",
+                turn.conversation_id, assistant.id, type(exc).__name__,
+            )
+            error = AIError(
+                "provider_unavailable", "生成回复失败，请稍后重试",
+                status_code=503, provider_id=turn.provider.id, retryable=True,
+                details={"reason": type(exc).__name__},
+            )
+            port.update_message(
+                assistant.id, content="", status="error", error_code=error.code
+            )
+            raise error from exc
+        finally:
+            self._unregister(turn)
+
+    def _collect_tool_result(self, port, turn: _Turn, context, cancel) -> ToolLoopResult:
+        for event in run_tool_loop(
+            adapter=turn.adapter,
+            provider=turn.provider,
+            messages=context,
+            system_prompt=turn.system_prompt,
+            allowed_tools=turn.allowed_tools,
+            tool_service=NoteToolService(port),
+            cancel_event=cancel,
+            budget=self.tool_budget,
+        ):
+            if cancel.is_set():
+                raise ToolLoopCancelled()
+            if event.get("type") == "tool_answer":
+                result = event.get("result")
+                if not isinstance(result, ToolLoopResult):
+                    break
+                if len(result.content) > MAX_ASSISTANT_CHARS:
+                    raise AIError(
+                        "invalid_provider_response", "模型响应超过长度上限",
+                        status_code=502, provider_id=turn.provider.id,
+                    )
+                return result
+        raise AIError(
+            "invalid_provider_response", "模型响应格式无效",
+            status_code=502, provider_id=turn.provider.id,
+        )
+
+    def _stream_tool_events(self, port, turn: _Turn, assistant, context) -> Iterator[str]:
+        cancel = self._register(turn)
+        try:
+            result: ToolLoopResult | None = None
+            with self.providers.call_slot():
+                for event in run_tool_loop(
+                    adapter=turn.adapter,
+                    provider=turn.provider,
+                    messages=context,
+                    system_prompt=turn.system_prompt,
+                    allowed_tools=turn.allowed_tools,
+                    tool_service=NoteToolService(port),
+                    cancel_event=cancel,
+                    budget=self.tool_budget,
+                ):
+                    if cancel.is_set():
+                        raise ToolLoopCancelled()
+                    if event.get("type") == "tool_answer":
+                        candidate = event.get("result")
+                        if isinstance(candidate, ToolLoopResult):
+                            result = candidate
+                        break
+                    # Only stable progress labels/counts leave this boundary.
+                    yield _sse({**event, "message_id": assistant.id})
+            if result is None:
+                raise AIError(
+                    "invalid_provider_response", "模型响应格式无效",
+                    status_code=502, provider_id=turn.provider.id,
+                )
+            if len(result.content) > MAX_ASSISTANT_CHARS:
+                raise AIError(
+                    "invalid_provider_response", "模型响应超过长度上限",
+                    status_code=502, provider_id=turn.provider.id,
+                )
+            if cancel.is_set():
+                assistant = port.update_message(assistant.id, content="", status="stopped")
+                yield _sse({"type": "stopped", "message": assistant.model_dump(mode="json")})
+                return
+            assistant = port.update_message(
+                assistant.id, content=result.content, status="complete"
+            )
+            yield _sse({"type": "delta", "message_id": assistant.id, "text": result.content})
+            reply = self._reply(
+                port, turn, assistant,
+                finish_reason=result.finish_reason, usage=result.usage,
+            )
+            yield _sse({"type": "done", "reply": reply.model_dump(mode="json")})
+        except ToolLoopCancelled:
+            assistant = port.update_message(assistant.id, content="", status="stopped")
+            yield _sse({"type": "stopped", "message": assistant.model_dump(mode="json")})
+        except AIError as exc:
+            assistant = port.update_message(
+                assistant.id, content="", status="error", error_code=exc.code
+            )
+            yield _sse({
+                "type": "error",
+                "error": exc.to_response().model_dump(mode="json")["error"],
+                "message": assistant.model_dump(mode="json"),
+                "retryable": exc.retryable,
+            })
+        except GeneratorExit:
+            try:
+                port.update_message(assistant.id, content="", status="stopped")
+            except NotFoundError:
+                pass
+            raise
+        except Exception as exc:  # noqa: BLE001 - provider/tool boundary
+            logger.warning(
+                "AI tool stream failed conversation=%s message=%s reason=%s",
+                turn.conversation_id, assistant.id, type(exc).__name__,
+            )
+            error = AIError(
+                "provider_unavailable", "生成回复失败，请稍后重试",
+                status_code=503, provider_id=turn.provider.id, retryable=True,
+                details={"reason": type(exc).__name__},
+            )
+            assistant = port.update_message(
+                assistant.id, content="", status="error", error_code=error.code
+            )
+            yield _sse({
+                "type": "error",
+                "error": error.to_response().model_dump(mode="json")["error"],
+                "message": assistant.model_dump(mode="json"),
+                "retryable": True,
+            })
+        finally:
+            self._unregister(turn)
+
     def _stream(self, turn: _Turn) -> Iterator[str]:
         def events() -> Iterator[str]:
             try:
@@ -416,6 +591,9 @@ class ChatService:
                             "assistant_message": assistant.model_dump(mode="json"),
                         }
                     )
+                    if turn.allowed_tools:
+                        yield from self._stream_tool_events(port, turn, assistant, context)
+                        return
                     content: list[str] = []
                     total_chars = 0
                     finish_reason = None

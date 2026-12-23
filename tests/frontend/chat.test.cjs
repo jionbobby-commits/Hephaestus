@@ -4,6 +4,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const fs = require('node:fs');
 const chat = require(path.join(__dirname, '..', '..', 'static', 'chat.js'));
 const {
   createDataPort, createSseParser, setCapabilityResolver, setClientPlatform,
@@ -135,6 +136,30 @@ test('chat reducer replaces optimistic messages and preserves stopped content', 
   assert.equal(failed.error, '连接失败');
 });
 
+test('chat reducer shows tool progress as transient message metadata', () => {
+  let result = chat.applyChatEvent([], {
+    type: 'start',
+    user_message: { id: 'u1', role: 'user', content: '查标签', client_id: 'c1', status: 'complete' },
+    assistant_message: { id: 'a1', role: 'assistant', content: '', status: 'streaming' },
+  });
+  result = chat.applyChatEvent(result.messages, { type: 'tool_start', message_id: 'a1', tool: 'list_tags', label: '正在查看标签' });
+  assert.equal(result.messages[1].toolEvents.length, 1);
+  assert.equal(result.messages[1].toolEvents[0].status, 'running');
+  result = chat.applyChatEvent(result.messages, { type: 'tool_result', message_id: 'a1', tool: 'list_tags', ok: true, summary: '找到 2 个标签' });
+  assert.equal(result.messages[1].toolEvents[0].status, 'done');
+  assert.equal(result.messages[1].toolEvents[0].summary, '找到 2 个标签');
+  result = chat.applyChatEvent(result.messages, {
+    type: 'done', reply: { assistant_message: { id: 'a1', role: 'assistant', content: '最终回答', status: 'complete' } },
+  });
+  assert.equal(result.messages[1].content, '最终回答');
+  assert.equal(result.messages[1].toolEvents[0].summary, '找到 2 个标签');
+  assert.equal(result.finished, true);
+
+  const failed = chat.applyChatEvent(result.messages, { type: 'tool_result', message_id: 'a1', tool: 'get_note', ok: false, summary: '未找到可读取的有效笔记。' });
+  assert.equal(failed.messages[1].toolEvents.length, 2);
+  assert.equal(failed.messages[1].toolEvents[1].status, 'failed');
+});
+
 test('persona preview shows name, style, custom prompt and fixed safety notice', () => {
   const text = chat.personaPreview({
     assistant_name: '阿尔法', assistant_style: 'academic', response_length: 'long',
@@ -178,4 +203,18 @@ test('DataPort AI bridge adds capability/platform headers and returns a raw SSE 
 
   const saved = await port.updateSettings({ assistant_name: '阿尔法', assistant_style: 'academic' });
   assert.equal(saved.assistant_name, '阿尔法');
+});
+
+test('chat DOM cache registers every referenced element id including the tool grant summary', () => {
+  const root = path.join(__dirname, '..', '..');
+  const source = fs.readFileSync(path.join(root, 'static', 'chat.js'), 'utf8');
+  const html = fs.readFileSync(path.join(root, 'static', 'index.html'), 'utf8');
+  const block = source.match(/const E = \{\};[\s\S]*?\]\.forEach\(id => \{ E\[id\] = byId\(id\); \}\);/);
+  assert.ok(block, 'chat element registration block should be discoverable');
+  const registered = new Set([...block[0].matchAll(/'([a-zA-Z][a-zA-Z0-9]+)'/g)].map(match => match[1]));
+  const referenced = new Set([...source.matchAll(/\bE\.([A-Za-z][A-Za-z0-9]*)/g)].map(match => match[1]));
+  assert.deepEqual([...referenced].filter(id => !registered.has(id)), []);
+  assert.ok(registered.has('chatToolSummary'));
+  assert.ok(html.includes('id="chatToolSummary"'));
+  assert.ok(html.includes('data-chat-tool'));
 });

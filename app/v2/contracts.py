@@ -501,11 +501,16 @@ class ConversationDetail(BaseModel):
     page_size: int = Field(ge=1)
 
 
+ReadOnlyToolName = Literal["search_notes", "get_note", "list_tags"]
+
+
 class SendMessageRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     content: str = Field(min_length=1, max_length=20_000)
     client_message_id: str | None = Field(default=None, min_length=1, max_length=64)
     stream: bool = False
+    # Per-request authorization. Omission means no tool is exposed or executable.
+    allowed_tools: list[ReadOnlyToolName] = Field(default_factory=list, max_length=3)
 
     @field_validator("content")
     @classmethod
@@ -515,11 +520,26 @@ class SendMessageRequest(BaseModel):
             raise ValueError("消息内容不能为空")
         return stripped
 
+    @field_validator("allowed_tools")
+    @classmethod
+    def _tools_unique(cls, value: list[str]) -> list[str]:
+        if len(set(value)) != len(value):
+            raise ValueError("allowed_tools 不能包含重复工具")
+        return value
+
 
 class RegenerateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     message_id: NoteId
     stream: bool = False
+    allowed_tools: list[ReadOnlyToolName] = Field(default_factory=list, max_length=3)
+
+    @field_validator("allowed_tools")
+    @classmethod
+    def _tools_unique(cls, value: list[str]) -> list[str]:
+        if len(set(value)) != len(value):
+            raise ValueError("allowed_tools 不能包含重复工具")
+        return value
 
 
 class StopGenerationRequest(BaseModel):

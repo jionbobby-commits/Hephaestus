@@ -1,6 +1,8 @@
 # V3 多平台技术路线与依赖（设计，不是已构建交付）
 
 > 依据：稳定基线 `b3ef124` 的代码审计；当前没有 Android/iOS 构建、Linux 客户端的实际运行证据。本文的选择是下一阶段实施建议，安装包/签名/商店发布均未发生。
+>
+> **2026-12-23 验证增量：** 只在系统临时目录生成过 Capacitor 9.2.1 Android 壳骨架并尝试 `assembleDebug`，因缺少 JDK 报 `JAVA_HOME is not set`，没有 APK/模拟器/真机结果；原生 SQLite 事务、附件落盘、Keystore 仍未验证，正式 `mobile/` 未改。现有 TypeScript DataPort 的 6 个 Node 契约测试和独立宿主 Node 预检仅属宿主证据，不能当 Android 验收。详见[本轮报告](reports/2026-12-23-ai-tool-calling-android-validation.md)。
 
 ## 1. 推荐路线一页表
 

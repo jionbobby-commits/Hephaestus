@@ -1,6 +1,6 @@
 # V3 实施计划、依赖与验收门（2026-12-22）
 
-> 当前只完成 V3-00/01/02 的设计或内部首片；下方其他条目是待办，不是承诺的交付日期。无可用 Android/iOS 构建环境/真机、无真实付费 Provider 验证、无跨端认证/同步实现。
+> **2026-12-23 更新：** V3-11 首个受控只读工具切片已实现并验证 FakeTransport、本机确定性模拟端点与实际桌面 UI；真实 Ollama/远程 Provider 未实测。Android 仅在临时目录生成 Capacitor 壳骨架，本机缺 JDK/Android SDK/设备，未产出 APK、未验证原生 SQLite/Keystore。以下未勾选条目是待办，不是发布日期承诺。证据与限制见[本轮报告](reports/2026-12-23-ai-tool-calling-android-validation.md)。
 
 ## 1. 已完成与证据
 
@@ -10,7 +10,9 @@
 | V3-01 | `app/v2/ai/tools.py` 三只读工具 + `tests/test_v2_ai_tools.py` | 内部单元测试 19 passed；不是用户可见 AI 功能 |
 | V3-02 | 定向回归（新工具+现有 AI/DataPort/契约六套件）与完整回归/静态检查 | 定向 106 passed、1 skipped、2 warnings（8.12s）；完整 `pytest -q` 240 passed、1 skipped、2 warnings（275.49s）；compileall/四个前端脚本 node --check 通过；真实用户 DB 只读 hash 不变 |
 
-本轮未写真实用户数据库，未修改 V2 运行行为/前端/安装包，未创建 V3 Release。
+| V3-11 | 受控只读工具循环：OpenAI-compatible `tool_calls`/Ollama 原生工具、显式单轮 grant、预算/取消、瞬时 UI 轨迹、32 项新 Python 测试 | 已实现并自验；真实模型未验证；详见[2026-12-23 报告](reports/2026-12-23-ai-tool-calling-android-validation.md) |
+
+2026-12-22 基线阶段未写真实用户数据库，未修改当时 V2 运行行为/前端/安装包，未创建 V3 Release；2026-12-23 仅变更 V3 开发分支的 AI 后端/聊天前端/测试与文档，仍未发布或改动 stable V2 产物。
 
 ## 2. 推荐工作包与依赖
 
@@ -30,7 +32,7 @@ V3-01 文档/架构 ─┬─> V3-11 只读工具接入（显式 grant、无写�
 
 ## 3. 近期优先级
 
-### P1：把只读工具接入受控 AI 实验（下一步最值得做）
+### P1：只读工具接入受控 AI 实验（首个切片已完成，继续真实 Provider 边界验证）
 
 **依赖：** V3-01/02。**目标：** 用户在明确开启读取后才可让模型在一次会话中调用已授予的只读工具；默认普通聊天不变。
 
