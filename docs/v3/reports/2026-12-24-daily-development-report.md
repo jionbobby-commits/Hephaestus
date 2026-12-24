@@ -1,6 +1,6 @@
 # Hephaestus V3 日报 — 2026-12-24
 
-> 状态：**开发分支已完成代码修复与验证，尚未发布 V3.0；真实 Ollama 模型验收未完成。** 本报告只记录实际执行结果，不把模拟响应或宿主 Node 测试视为真实模型/Android 验证。
+> 状态：**2026-12-24 代码修复、验证与提交已完成，主提交已快进合入 `main`；尚未发布 V3.0，真实 Ollama 模型验收仍未完成。** 本报告只记录实际执行结果，不把模拟响应或宿主 Node 测试视为真实模型/Android 验证。
 
 ## 1. 今日开发内容
 
@@ -27,7 +27,7 @@
 - **代码**：`app/v2/ai/adapters.py`。
 - **测试**：`tests/test_v2_ai_tool_calling.py`、`tests/test_v2_ai_security.py`（32 → 50 项工具调用测试，其中新增 18 项参数化/Ollama 响应/泄露边界回归；收紧 1 项旧错误详情断言）。
 - **文档**：`README.md`、`CHANGELOG.md`、`docs/ROADMAP.md`、`docs/v3/README.md`、`docs/v3/ai-agent-security.md`、`docs/v3/delivery-plan.md`、`docs/v3/tool-governance.md`。历史发布记录保留，新增 2026-12-24 状态说明。
-- 未改动 `mobile/`、数据库模型、真实用户数据、V2 稳定版、V2.0.2-rc.1 已发布资产或 GitHub Release。未上传临时测试脚本、数据库、凭据或用户数据。
+- 未改动 `mobile/`、数据库模型、真实用户数据、V2 稳定版、V2.0.2-rc.1 已发布资产或 GitHub Release。未上传临时测试脚本、数据库、凭据或用户数据。合入 `main` 后核对发布列表仍只有 `v2.0.2-rc.1`（仍为 prerelease、其标签仍指向 `b3ef124`）、`v2.0.0` 与 `v1.3.0`；未重建 Windows 包、未改标签、未创建 V3 发布。
 
 ## 3. 实际测试结果
 
@@ -55,8 +55,12 @@
 
 - 起始分支/基线：`feat/v3-ai-tools-foundation` / `d47dc592bce7b96551966b15224ed7fdd03e3e18`；默认分支：`main`；检查时 `main` = `b3ef1248dec2020a275552a7ef1ce323f179cff0`。
 - 本地 Git 身份：`Bobby Zhang <jionbobby@gmail.com>`；本提交使用用户先前的本地 SSH 签名配置（未改历史、未伪造作者时间）。
-- 今日主提交（代码、测试、文档与本报告初稿）：`{{PRIMARY_COMMIT_SHA}}`。
-- 功能分支推送/默认分支与贡献：**待该提交生成后按实际结果回填。**
+- 今日主提交（代码、测试、文档与本报告初稿）：`8bea94a1e460eb3d5aeb06248e23a30cc6d18ad3`，subject `fix(ai): harden Ollama tool protocol and error boundaries`。GitHub 提交作者关联账号 `jionbobby-commits`；git author/committer 为 `Bobby Zhang <jionbobby@gmail.com>`，时间 `2026-12-24T21:47:29+08:00`。
+- 推送结果：普通、非强制推送 `d47dc59..8bea94a` 至 `origin/feat/v3-ai-tools-foundation`，退出 0。随后 `git fetch origin main`、`git merge --ff-only feat/v3-ai-tools-foundation` 与普通 `git push origin main`（`b3ef124..8bea94a`）退出 0；无冲突、无强制推送、无历史重写。核对时 GitHub API 的 `main` 与功能分支均指向主提交 `8bea94a1e460eb3d5aeb06248e23a30cc6d18ad3`，本地工作区干净。合入的是经全量回归的 V3 源码，默认仍不授予工具、不含 V3 发布物或数据库迁移，不表示 V3.0 已完成发布。
+- 远端验证：GitHub API 检索主提交的三次 `Tests` workflow 与三个 `test` check-runs 均为 `completed / success`；[最新主分支推送运行](https://github.com/jionbobby-commits/Hephaestus/actions/runs/51598198320)。
+- GitHub 贡献记录：推送前用已认证 GraphQL 查询（2026-12-24，+08:00 当日）`totalContributions = 1`；完成真实提交推送/默认分支合入后再次查询为 `totalContributions = 2`、`restrictedContributionsCount = 0`，增加 1。此为 GitHub 当时实际返回的贡献计数，不是仅预测“可能计入”；网页方格的缓存刷新可能更晚。
+- 签名与邮箱关联：仓库配置的本地 SSH 签名已包含在提交中；GitHub API `verification.verified = false, reason = unknown_key`，因为该签名公钥尚未注册到 GitHub，并不表示提交造假或合并无效。提交 API 的作者已关联 `jionbobby-commits`，贡献计数实际增长；本轮 OAuth 凭据缺少 `user:email` 权限，不能独立列出账号的已验证邮箱，也不把本地签名写成 GitHub 已验证徽章。
+- 本报告的回填随主提交之后的纯文档提交记录、推送到功能分支，并将 `main` 再快进至同一文档 HEAD；最终 HEAD 的 SHA 以 `git log -1` 与远端查询为准。
 
 ## 10. 未完成事项、风险与下一步
 

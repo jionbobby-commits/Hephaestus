@@ -2,11 +2,11 @@
 
 ## V3.0 开发中（未发布，2026-12-24 更新）
 
-### 2026-12-24：Ollama 协议对齐与上游错误边界（开发分支）
+### 2026-12-24：Ollama 协议对齐与上游错误边界（开发中，已合入 main，未发布）
 
 - 对照 Ollama 原生工具调用格式，构造历史 assistant 工具消息时补全 `type:"function"` 与 `function.index`；回传仍使用原生 `function.name`、对象参数与 `tool_name`，不把 OpenAI 的调用 ID 形状强加给 Ollama。参数化回归覆盖真实响应形状及更多畸形工具载荷。
 - 修复上游错误信息的外泄面：HTTP 错误、成功状态但正文畸形、工具流错误不再回传原始正文或“已脱敏”的摘录，响应和持久化的错误消息不包含上游凭据、异常栈或数据库路径。分类错误只保留白名单 `status/endpoint` 与通用中文说明；原先使用模拟密钥和虚构内部错误文本的安全回归已同步收紧。
-- 在隔离 SQLite 上，工具调用/聊天/安全定向回归为 114 passed、1 skipped、1 warning（18.37 秒）。完整回归、静态检查与 Git/贡献记录以[2026-12-24 日报](docs/v3/reports/2026-12-24-daily-development-report.md)的实际记录为准。本机无真实 Ollama 进程/可用模型；未下载模型、未调用付费 API，未改数据库 schema、正式 `mobile/`、V2 稳定版或既有 Release 资产。
+- 在隔离 SQLite 上，工具调用/聊天/安全定向回归为 114 passed、1 skipped、1 warning（18.37 秒）。完整回归 290 passed、1 skipped、2 warnings（325.38s），GitHub Actions 成功；提交 `8bea94a` 已推送并快进合入 `main`，Git 与贡献记录见[2026-12-24 日报](docs/v3/reports/2026-12-24-daily-development-report.md)。本机无真实 Ollama 进程/可用模型；未下载模型、未调用付费 API，未改数据库 schema、正式 `mobile/`、V2 稳定版或既有 Release 资产。
 
 ### 受控只读工具调用（2026-12-23，开发分支）
 
@@ -23,7 +23,7 @@
 ### 前序基础（2026-12-22）
 
 - 初始只读工具层 `app/v2/ai/tools.py`、19 项单元测试及架构/平台/安全/工具/同步设计保留为历史基础；当时内部工具尚未接入 Provider/UI，完整回归为 240 passed、1 skipped、2 warnings。
-- 真实用户数据库未写入/迁移；开发分支 `feat/v3-ai-tools-foundation` 基线 `b3ef124`，不合并 main。写入能力仍需持久迁移、提案批准、审计与撤销治理。
+- 真实用户数据库未写入/迁移；当时开发分支 `feat/v3-ai-tools-foundation` 以 `b3ef124` 为基线且尚未合并 main（2026-12-24 验证后已快进合入，见当日日报）。写入能力仍需持久迁移、提案批准、审计与撤销治理。
 
 ## V2.0.2-rc.1 修复候选（2026-12-21，替换同名 Pre-release 资产）
 
