@@ -2,6 +2,8 @@
 
 > **2026-12-23 更新：** V3-11 首个受控只读工具切片已实现并验证 FakeTransport、本机确定性模拟端点与实际桌面 UI；真实 Ollama/远程 Provider 未实测。Android 仅在临时目录生成 Capacitor 壳骨架，本机缺 JDK/Android SDK/设备，未产出 APK、未验证原生 SQLite/Keystore。以下未勾选条目是待办，不是发布日期承诺。证据与限制见[本轮报告](reports/2026-12-23-ai-tool-calling-android-validation.md)。
 
+> **2026-12-24 更新：** P1 继续补强而非宣称已达真实模型验收门：Ollama 原生历史工具消息的 `type/function.index` 已对齐并测试；上游错误正文改为完全不在错误/SSE/消息中透传，仅状态/安全端点。新增参数化畸形响应与错误边界回归。本机仍无真实 Ollama 模型；Android 原生验证仍被 JDK/SDK/设备条件阻塞。完整结果与待办见[今日日报](reports/2026-12-24-daily-development-report.md)。
+
 ## 1. 已完成与证据
 
 | 项 | 交付 | 状态/证据 |

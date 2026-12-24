@@ -424,7 +424,7 @@ def test_secret_redaction_covers_common_shapes():
         assert "[REDACTED]" in redacted
 
 
-def test_api_key_never_returned_and_echoed_key_is_redacted(ai_client):
+def test_api_key_never_returned_and_upstream_error_body_not_echoed(ai_client):
     client, _store, transport = ai_client
     secret = "sk-echo-secret-12345678"
     provider = _create(client, api_key=secret)
@@ -444,7 +444,9 @@ def test_api_key_never_returned_and_echoed_key_is_redacted(ai_client):
     )
     assert response.status_code == 401
     assert secret not in response.text
-    assert "[REDACTED]" in response.json()["error"]["details"]["response"]
+    details = response.json()["error"]["details"]
+    assert set(details) == {"status", "endpoint"} and details["status"] == 401
+    assert "bad key" not in response.text
 
 
 def test_validation_errors_do_not_echo_api_key(ai_client):

@@ -163,7 +163,8 @@ def _openai_final(text="这是最终回答。"):
 
 def _ollama_tool(*calls):
     return {"message": {"role": "assistant", "content": "", "tool_calls": [
-        {"function": {"name": name, "arguments": args}} for name, args in calls
+        {"type": "function", "function": {"index": index, "name": name, "arguments": args}}
+        for index, (name, args) in enumerate(calls)
     ]}, "done": True, "done_reason": "stop", "prompt_eval_count": 5, "eval_count": 1}
 
 
@@ -359,8 +360,13 @@ def test_ollama_native_tool_calls_roundtrip(tool_env):
     second_payload = env["transport"].calls[3]["json"]
     assistant_call, tool_one, tool_two = second_payload["messages"][-3:]
     assert assistant_call["role"] == "assistant"
-    assert assistant_call["tool_calls"][0]["function"]["arguments"] == {"query": "晨间"}
-    assert "id" not in assistant_call["tool_calls"][0]
+    historical_calls = assistant_call["tool_calls"]
+    assert [call["type"] for call in historical_calls] == ["function", "function"]
+    assert [call["function"]["index"] for call in historical_calls] == [0, 1]
+    assert [call["function"]["name"] for call in historical_calls] == ["search_notes", "list_tags"]
+    assert historical_calls[0]["function"]["arguments"] == {"query": "晨间"}
+    assert historical_calls[1]["function"]["arguments"] == {}
+    assert all("id" not in call for call in historical_calls)
     assert tool_one["role"] == "tool" and tool_one["tool_name"] == "search_notes"
     assert tool_two["role"] == "tool" and tool_two["tool_name"] == "list_tags"
     assert json.loads(tool_one["content"])["result"]["items"][0]["title"] == NOTE_TITLE
@@ -410,6 +416,125 @@ def test_malformed_openai_tool_call_is_rejected_without_execution(tool_env, monk
     assert called == []
     persisted = _assistant(env)
     assert persisted["status"] == "error" and persisted["error_code"] == "invalid_tool_call"
+
+
+@pytest.mark.parametrize("raw_calls,content,expected_code", [
+    ("not-a-list", "", "invalid_tool_call"),
+    ([42], "", "invalid_tool_call"),
+    ([{"type": "other", "function": {"name": "list_tags", "arguments": {}}}], "", "invalid_tool_call"),
+    ([{"type": "function"}], "", "invalid_tool_call"),
+    ([{"type": "function", "function": {"name": "  ", "arguments": {}}}], "", "invalid_tool_call"),
+    ([{"type": "function", "function": {"name": "list_tags"}}], "", "invalid_tool_call"),
+    ([{"type": "function", "function": {"name": "list_tags", "arguments": "[1]"}}], "", "invalid_tool_call"),
+    ([{"type": "function", "function": {"name": "list_tags", "arguments": "{bad json"}}], "", "invalid_tool_call"),
+    ([{"type": "function", "function": {"name": "list_tags", "arguments": {"n": float("nan")}}}], "", "invalid_tool_call"),
+    ([{"id": "dup", "type": "function", "function": {"name": "list_tags", "arguments": {}}},
+      {"id": "dup", "type": "function", "function": {"name": "list_tags", "arguments": {}}}], "", "invalid_tool_call"),
+    ([], "", "invalid_provider_response"),
+    (None, "", "invalid_provider_response"),
+    ([{"type": "function", "function": {"name": "list_tags", "arguments": {}}}], 123, "invalid_provider_response"),
+])
+def test_malformed_ollama_tool_response_is_rejected_without_execution(
+    tool_env, monkeypatch, raw_calls, content, expected_code
+):
+    env = tool_env
+    called = []
+    original = NoteToolService.execute
+    def spy(self, name, arguments, *, allowed_tools):
+        called.append(name)
+        return original(self, name, arguments, allowed_tools=allowed_tools)
+    monkeypatch.setattr(NoteToolService, "execute", spy)
+    client = env["client"]
+    provider = client.post("/api/v2/ai/providers", json=_provider_payload("ollama")).json()
+    conv = client.post("/api/v2/ai/conversations", json={"provider_id": provider["id"]}).json()
+    env["conversation"] = conv
+    env["transport"].route(_ollama_tags())
+    env["transport"].route({"message": {"role": "assistant", "content": content, "tool_calls": raw_calls},
+                             "done": True, "done_reason": "stop"})
+    response = _post(client, conv["id"], "坏 Ollama 调用", allowed_tools=["list_tags"])
+    assert response.status_code == 502, response.text
+    assert response.json()["error"]["code"] == expected_code
+    assert called == []
+    assert len(env["transport"].calls) == 2
+    persisted = _assistant(env)
+    assert persisted["status"] == "error" and persisted["error_code"] == expected_code
+
+
+def _opaque_error_provider(env):
+    client = env["client"]
+    payload = _provider_payload()
+    payload.update(label="不透明错误边界测试 Provider", model="gpt-error-test",
+                   api_key="opaque-provider-sentinel-7c91f2aa")
+    created = client.post("/api/v2/ai/providers", json=payload)
+    assert created.status_code == 201, created.text
+    conv = client.post("/api/v2/ai/conversations", json={"provider_id": created.json()["id"]})
+    assert conv.status_code == 201, conv.text
+    env["conversation"] = conv.json()
+    return conv.json()["id"]
+
+
+_UPSTREAM_SENTINELS = (
+    "opaque-provider-sentinel-7c91f2aa", "Traceback", "sqlite_master",
+    "/srv/internal/hephaestus.db", "password=unlabelled-upstream-secret",
+)
+_UPSTREAM_ERROR_BODY = (
+    "upstream failure credential=opaque-provider-sentinel-7c91f2aa "
+    "password=unlabelled-upstream-secret Traceback (most recent call last): "
+    "SELECT sqlite_master FROM /srv/internal/hephaestus.db"
+).encode()
+
+
+@pytest.mark.parametrize("upstream_status,expected_code,expected_status", [
+    (500, "provider_unavailable", 503),
+    (400, "invalid_request", 422),
+    (401, "auth_failed", 401),
+])
+def test_tool_http_error_never_forwards_untrusted_provider_body(
+    tool_env, upstream_status, expected_code, expected_status
+):
+    env = tool_env
+    cid = _opaque_error_provider(env)
+    env["transport"].route(_UPSTREAM_ERROR_BODY, status=upstream_status)
+    response = _post(env["client"], cid, "查询标签", allowed_tools=["list_tags"])
+    assert response.status_code == expected_status, response.text
+    assert response.json()["error"]["code"] == expected_code
+    for sentinel in _UPSTREAM_SENTINELS:
+        assert sentinel not in response.text
+    details = response.json()["error"]["details"]
+    assert set(details) == {"status", "endpoint"} and details["status"] == upstream_status
+    assert details["endpoint"].endswith("/v1/chat/completions")
+    assert _assistant(env)["status"] == "error" and _assistant(env)["content"] == ""
+    assert len(env["transport"].calls) == 1
+
+
+def test_tool_malformed_success_body_never_echoed(tool_env):
+    env = tool_env
+    cid = _opaque_error_provider(env)
+    env["transport"].route(_UPSTREAM_ERROR_BODY)
+    response = _post(env["client"], cid, "查询标签", allowed_tools=["list_tags"])
+    assert response.status_code == 502, response.text
+    assert response.json()["error"]["code"] == "invalid_provider_response"
+    for sentinel in _UPSTREAM_SENTINELS:
+        assert sentinel not in response.text
+    assert response.json()["error"]["details"] == {"status": 200}
+    assert _assistant(env)["status"] == "error" and _assistant(env)["content"] == ""
+
+
+def test_stream_tool_error_never_forwards_untrusted_provider_body(tool_env):
+    env = tool_env
+    cid = _opaque_error_provider(env)
+    env["transport"].route(_UPSTREAM_ERROR_BODY, status=500)
+    response = _post(env["client"], cid, "流式查询标签", stream=True, allowed_tools=["list_tags"])
+    assert response.status_code == 200, response.text
+    events = _events(response.text)
+    assert [event["type"] for event in events] == ["start", "error"]
+    error = events[-1]["error"]
+    assert error["code"] == "provider_unavailable"
+    for sentinel in _UPSTREAM_SENTINELS:
+        assert sentinel not in response.text
+    assert set(error["details"]) == {"status", "endpoint"} and error["details"]["status"] == 500
+    assert events[-1]["message"]["status"] == "error" and events[-1]["message"]["content"] == ""
+    assert _assistant(env)["status"] == "error" and _assistant(env)["content"] == ""
 
 
 def test_empty_tool_call_response_is_invalid(tool_env):

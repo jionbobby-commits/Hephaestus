@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.v2.ai.errors import AIError
-from app.v2.ai.security import OPENAI_COMPATIBLE_KINDS, redact_secret, safe_endpoint
+from app.v2.ai.security import OPENAI_COMPATIBLE_KINDS, safe_endpoint
 from app.v2.ai.transport import (
     HttpResponse,
     HttpResponseStream,
@@ -272,7 +272,9 @@ class _AdapterBase:
                 f"{provider.label} 返回了无法解析的响应",
                 status_code=502,
                 provider_id=provider.id,
-                details={"status": response.status, "response": redact_secret(raw)},
+                # Upstream bodies are untrusted transport diagnostics.  Even a
+                # redacted excerpt can retain opaque credentials or local paths.
+                details={"status": response.status},
             ) from exc
         if not isinstance(data, dict):
             raise AIError(
@@ -286,9 +288,10 @@ class _AdapterBase:
 
     def _http_error(self, provider: ResolvedProvider, response: HttpResponse, url: str) -> AIError:
         body = response.body.decode("utf-8", errors="replace")
-        excerpt = redact_secret(body)
         lowered = body.lower()
-        details = {"status": response.status, "endpoint": safe_endpoint(url), "response": excerpt}
+        # Keep only stable, locally generated diagnostics.  Never echo an
+        # upstream error body: regex redaction is not a trustworthy boundary.
+        details = {"status": response.status, "endpoint": safe_endpoint(url)}
         if response.status in (401, 403):
             return AIError("auth_failed", f"{provider.label} 鉴权失败，请检查 API Key", status_code=401, provider_id=provider.id, details=details)
         if response.status == 404 and "model" in lowered and ("not found" in lowered or "does not exist" in lowered or "unknown" in lowered):
@@ -709,13 +712,18 @@ class OllamaAdapter(_AdapterBase):
             outgoing.append({"role": "system", "content": system_prompt})
         for message in messages:
             if message.role == "assistant" and message.tool_calls:
-                # Ollama native shape: function + parsed arguments, tool_name on results.
+                # Native Ollama history: typed function calls with positional
+                # function.index values and parsed (object) arguments.  Tool
+                # results carry tool_name rather than OpenAI call IDs.
                 outgoing.append({
                     "role": "assistant",
                     "content": message.content,
                     "tool_calls": [
-                        {"function": {"name": call.name, "arguments": call.arguments}}
-                        for call in message.tool_calls
+                        {"type": "function", "function": {
+                            "index": index, "name": call.name,
+                            "arguments": call.arguments,
+                        }}
+                        for index, call in enumerate(message.tool_calls)
                     ],
                 })
             elif message.role == "tool":

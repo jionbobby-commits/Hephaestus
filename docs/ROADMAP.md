@@ -1,7 +1,8 @@
 # 路线图
 
-## V3.0 开发中（2026-12-23 更新，未发布）
+## V3.0 开发中（2026-12-24 更新，未发布）
 
+- 2026-12-24 完成两项协议兼容与安全加固：Ollama 历史工具消息对齐原生 `type/function.index`，并用参数化畸形载荷回归覆盖；上游 HTTP/响应正文错误不再外泄到 API、SSE 或会话错误，原始正文连摘录也不转发。仍无真实 Ollama 模型证据，不将模拟协议测试写入路线图的“已验收 Provider”列表；证据见[今日日报](v3/reports/2026-12-24-daily-development-report.md)。
 - 开发分支 `feat/v3-ai-tools-foundation`（稳定基线 `b3ef124`）推进首个受控只读切片：用户每轮可在聊天显式勾选 `search_notes`、`get_note`、`list_tags` 的子集，默认不授权时仍为普通聊天；API/Provider 只接收当轮授予定义，工具经既有 DataPort 读取正常笔记/标签，过程有瞬时可见轨迹且不写笔记。
 - 本轮有两协议适配器、有界工具循环与 UI 的确定性测试及真实桌面窗口（本地模拟端点）证据；**真实 Ollama/付费模型尚未验收，Android 原生构建仍被本机缺少 JDK/SDK/设备阻塞，且没有 AI 写入/持久批准/审计/撤销、移动原生 App、Linux 客户端或同步实现。** 现有预发布安装包未含本轮源码增量，V3 未发布也未合并 main。
 - 详细证据、设计边界和下一步见 [V3.0 开发基线](v3/README.md)与[2026-12-23 报告](v3/reports/2026-12-23-ai-tool-calling-android-validation.md)；路线图不把设计或模拟协议验证当作真实 Provider 或原生平台验收。
