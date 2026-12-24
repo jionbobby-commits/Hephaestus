@@ -58,7 +58,7 @@
 - 今日主提交（代码、测试、文档与本报告初稿）：`8bea94a1e460eb3d5aeb06248e23a30cc6d18ad3`，subject `fix(ai): harden Ollama tool protocol and error boundaries`。GitHub 提交作者关联账号 `jionbobby-commits`；git author/committer 为 `Bobby Zhang <jionbobby@gmail.com>`，时间 `2026-12-24T21:47:29+08:00`。
 - 推送结果：普通、非强制推送 `d47dc59..8bea94a` 至 `origin/feat/v3-ai-tools-foundation`，退出 0。随后 `git fetch origin main`、`git merge --ff-only feat/v3-ai-tools-foundation` 与普通 `git push origin main`（`b3ef124..8bea94a`）退出 0；无冲突、无强制推送、无历史重写。核对时 GitHub API 的 `main` 与功能分支均指向主提交 `8bea94a1e460eb3d5aeb06248e23a30cc6d18ad3`，本地工作区干净。合入的是经全量回归的 V3 源码，默认仍不授予工具、不含 V3 发布物或数据库迁移，不表示 V3.0 已完成发布。
 - 远端验证：GitHub API 检索主提交的三次 `Tests` workflow 与三个 `test` check-runs 均为 `completed / success`；[最新主分支推送运行](https://github.com/jionbobby-commits/Hephaestus/actions/runs/51598198320)。
-- GitHub 贡献记录：推送前用已认证 GraphQL 查询（2026-12-24，+08:00 当日）`totalContributions = 1`；完成真实提交推送/默认分支合入后再次查询为 `totalContributions = 2`、`restrictedContributionsCount = 0`，增加 1。此为 GitHub 当时实际返回的贡献计数，不是仅预测“可能计入”；网页方格的缓存刷新可能更晚。
+- GitHub 贡献记录：推送前用已认证 GraphQL 查询（2026-12-24，+08:00 当日）`totalContributions = 1`；主提交推送并快进合入 `main` 后查询为 `totalContributions = 2`；纯文档回填提交推送并再次快进 `main` 后查询为 `totalContributions = 3`、`restrictedContributionsCount = 0`。两次真实提交各使当日计数增加 1（1→2→3）。这些是 GitHub 实测快照，不是预测“可能计入”。计数会随之后的默认分支提交继续增长，本报告不追写包含自身修订的后续提交；实时值以 GitHub 为准，网页方格缓存刷新可能更晚。
 - 签名与邮箱关联：仓库配置的本地 SSH 签名已包含在提交中；GitHub API `verification.verified = false, reason = unknown_key`，因为该签名公钥尚未注册到 GitHub，并不表示提交造假或合并无效。提交 API 的作者已关联 `jionbobby-commits`，贡献计数实际增长；本轮 OAuth 凭据缺少 `user:email` 权限，不能独立列出账号的已验证邮箱，也不把本地签名写成 GitHub 已验证徽章。
 - 本报告的回填随主提交之后的纯文档提交记录、推送到功能分支，并将 `main` 再快进至同一文档 HEAD；最终 HEAD 的 SHA 以 `git log -1` 与远端查询为准。
 
