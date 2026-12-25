@@ -1,6 +1,6 @@
 # Hephaestus V3 日报 — 2026-12-25
 
-> 状态：**2026-12-25 完成一个真实后端取消状态缺陷的修复、回归与隔离运行时复验；V3 仍未发布，真实 Ollama 与 Android 原生验收仍未完成。** 本报告实测与推断分开记录；Git/远端字段在提交与推送后回填。
+> 状态：**2026-12-25 完成一个真实后端取消状态缺陷的修复、回归与隔离运行时复验；V3 仍未发布，真实 Ollama 与 Android 原生验收仍未完成。** 本报告实测与推断分开记录；Git/远端字段已按实际提交与 API 查询回填。
 
 ## 1. 今日目标与完成范围
 
@@ -37,8 +37,8 @@
 | --- | --- |
 | 修复前新竞争回归 | 8 个新用例失败，复现迟到失败覆盖停止终态；修复后这 8 项通过 |
 | AI 定向回归（`test_v2_ai.py`、`test_v2_ai_chat.py`、`test_v2_ai_security.py`、`test_v2_ai_tools.py`、`test_v2_ai_tool_calling.py`） | **157 passed、1 skipped、2 warnings，18.42s**，退出 0 |
-| 最终隔离完整回归 `.venv\Scripts\\python.exe -m pytest -q`，`HEPHAESTUS_DATABASE_URL=sqlite:///C:/Users/Bobby-Zhang/AppData/Local/Temp/heph-20261225-full-ai.db` | **298 passed、1 skipped、2 warnings，298.56s（4:58）**，退出 0；与 12-24 的 290 项相比增加 8 项 |
-| Python 语法 | `.venv\Scripts\\python.exe -m compileall -q app desktop tests`，退出 0 |
+| 最终隔离完整回归 `.venv\Scripts\python.exe -m pytest -q`，`HEPHAESTUS_DATABASE_URL=sqlite:///C:/Users/Bobby-Zhang/AppData/Local/Temp/heph-20261225-full-ai.db` | **298 passed、1 skipped、2 warnings，298.56s（4:58）**，退出 0；与 12-24 的 290 项相比增加 8 项 |
+| Python 语法 | `.venv\Scripts\python.exe -m compileall -q app desktop tests`，退出 0 |
 | 前端语法/宿主单测（bundled Node 24.22.3） | `static/chat.js`、`static/dataport.js`、`static/note-search.js`、`static/script.js` `--check` 全退出 0；`tests/frontend/chat.test.cjs`、`dataport.test.cjs`、`note-search.test.cjs`：**20 passed、0 failed**（约 225.79ms），退出 0；本轮未改这些静态文件 |
 | 现有 mobile 宿主内核复测（非 Android） | Node 24 `--experimental-strip-types --experimental-sqlite --test tests/contract.test.ts`：**6 passed、0 failed**（约 255.59ms）；TypeScript `--noEmit -p tsconfig.json` 退出 0；未改 `mobile/` |
 | 差异/敏感内容检查 | `git diff --check` 退出 0；提交前审阅工作区只包含上述源码/测试/文档，无真实数据库、凭据、用户笔记或临时运行证据入库 |
@@ -48,7 +48,7 @@
 
 ## 7. 实际运行态验证与真实环境
 
-- 为验证不是仅靠假 transport，使用独立临时目录 `C:/Users/Bobby-Zhang/AppData/Local/Temp/heph-20261225-live-n5lg7ip7` 启动真实源码 `.venv\Scripts\\python.exe -m desktop.main --headless --data-dir <临时数据目录>`：真实 FastAPI/uvicorn/本机 HTTP/DPAPI/隔离 SQLite，虚构笔记/标签及临时假 API Key。进程环境将 `HEPHAESTUS_SECRET_DIR`、`HEPHAESTUS_DATA_DIR` 限定在临时根目录；测试凭据文件 460 字节仅在该目录，未使用/修改真实用户密钥或数据。
+- 为验证不是仅靠假 transport，使用独立临时目录 `C:/Users/Bobby-Zhang/AppData/Local/Temp/heph-20261225-live-n5lg7ip7` 启动真实源码 `.venv\Scripts\python.exe -m desktop.main --headless --data-dir <临时数据目录>`：真实 FastAPI/uvicorn/本机 HTTP/DPAPI/隔离 SQLite，虚构笔记/标签及临时假 API Key。进程环境将 `HEPHAESTUS_SECRET_DIR`、`HEPHAESTUS_DATA_DIR` 限定在临时根目录；测试凭据文件 460 字节仅在该目录，未使用/修改真实用户密钥或数据。
 - Provider 由独立 Python 标准库 HTTP 服务模拟，标注为“仅本机延迟失败联调端点（非真实模型）”；模型名 `late-failure-mock`，不是 Ollama，也不代表任何真实模型能力。经实际网络发送带 `allowed_tools=["list_tags"]`、`stream=false` 的聊天请求。模拟端点确认实际收到 `POST /v1/chat/completions`、`tools=["list_tags"]` 后阻塞并发出 started 信号。
 - 测试随即走实际 HTTP `POST /api/v2/ai/conversations/{id}/stop`，返回 **200**、`stopped=true`、message `status=stopped/error_code=null/content=""`。随后释放模拟端点返回 **HTTP 500**，错误正文带仅用于验证隔离的虚构哨兵。发送请求最终返回 **200**，assistant 仍是 `stopped/error_code=null/content=""`；重新读取持久化消息一致。模拟端点只收到 1 次请求，无重试。
 - 检查伪造上游正文未出现在发送响应、持久化消息或桌面日志；隔离 SQLite 路径确在临时目录并在退出后仍存在；向前端子进程 stdin 发送 stop，后端退出码 **0**。证据只保存在临时目录 `live-stop-evidence.json`，未纳入 Git。该结果是真实本机本地后端 + 模拟 Provider 的一个同步工具路径运行实例，不替代全矩阵测试/真实模型/GPU/本机 Windows GUI 打包验收。
@@ -61,20 +61,27 @@
 
 ## 9. 主提交信息与 SHA
 
-- 主提交 SHA：`{{PRIMARY_COMMIT_SHA}}`；预期 subject：`fix(ai): keep stopped chat state after late provider failure`。包含产品最小修复、两组回归及 V3 文档更新（本报告作为初稿一并进入主提交；随后纯文档回填实际 Git/贡献字段）。
+- 主提交 SHA：`cd0d3d20d97722a2670f1457a63d3c4fe9d6bdf6`；实际 subject：`fix(ai): keep stopped chat state after late provider failure`。包含产品最小修复、两组回归及 V3 文档更新（本报告作为初稿一并进入主提交；随后纯文档提交回填实际 Git/贡献字段）。
 - 作者/提交者使用仓库既有真实本地身份 `Bobby Zhang <jionbobby@gmail.com>` 与既有本地 SSH 签名配置；按实际提交时间生成，未伪造作者/时间/空提交。
 
 ## 10. 推送与合入结果
 
-{{PUSH_MERGE_SECTION}}
+- 本地 `git push origin feat/v3-ai-tools-foundation` 两次因 GitHub HTTPS 传输失败（连接重置／超时），未改动本地提交或历史。随后使用本机既有已授权 GitHub 凭据调用官方 Git Data API：按本地 Git blob 内容创建远端对象，组合得到同一 tree `98a3774a0d2df1bb56d36d678fba2a293fcae50f`，再按本地 author/committer/time/message 与 SSH `gpgsig` 创建提交。GitHub 返回 SHA 与本地签名提交完全一致，签名头保留；以 `force:false` 将功能分支 ref 更新至该提交。
+- 说明：远端更新通过 GitHub API 完成，不伪称普通 `git push` 命令成功。功能分支提交与全部隔离测试完成后，改动仅为取消状态竞态最小修复、回归和文档，不涉冲突、schema、默认授权或发布。已获用户条件授权的安全快进到默认分支：`main` 同样以 `force:false` 快进到 `cd0d3d20d97722a2670f1457a63d3c4fe9d6bdf6`，本地 `main`/远端跟踪 refs 同步。没有强推、重写历史、独立合并 PR、修改 tag/Release 或发布 V3。
+- 上述 GitHub 查询在 2026-12-25 当日完成；报告回填本身为后续纯文档提交，最终 HEAD/SHA 由本地 `git log` 与最终交付列明，不伪称初稿主提交已包含回填内容。
 
 ## 11. GitHub Actions 验证
 
-{{ACTIONS_SECTION}}
+- GitHub Actions API 实际查询到主提交 `cd0d3d20d97722a2670f1457a63d3c4fe9d6bdf6` 对应的两次 `Tests` push 运行；不以本地 pytest 替代远端结果：
+- 功能分支 push，run `51793120287`：状态 `completed`，结论 **success**，updated `2026-12-25T13:35:43Z`；`https://github.com/jionbobby-commits/Hephaestus/actions/runs/51793120287`。
+- main push（快进后），run `51793170994`：状态 `completed`，结论 **success**，updated `2026-12-25T13:35:53Z`；`https://github.com/jionbobby-commits/Hephaestus/actions/runs/51793170994`。
+- 两 run 的实际 job 步骤（checkout、setup-python、安装依赖、Run tests、收尾）均由 API 报告成功，无失败或取消。本文档回填产生的后续纯文档提交可能有新的 Actions 运行；最终结果以交付时查询为准，不把主提交的绿色结论外推给尚未完成的运行。
 
 ## 12. GitHub 贡献、邮箱与签名证据
 
-{{CONTRIBUTION_SECTION}}
+- **贡献记录实测**：操作前使用已认证 GitHub GraphQL 查询当天（Asia/Singapore 日历口径 `2026-12-25T00:00:00+08:00` 至 `23:59:59+08:00`）的 `viewer.login=jionbobby-commits`：`contributionCalendar.totalContributions=0`、`restrictedContributionsCount=0`，当天 `contributionCount=0`。主提交进入功能分支并快进到 main 后，用同一查询读到 **totalContributions=1、totalCommitContributions=1、restrictedContributionsCount=0，2026-12-25 当天 contributionCount=1**。这是账户 API 的真实贡献证据，不是未验证的“应该点亮”；回填提交还可能有后续计入，交付时实时值以最终验证结果说明，不能保证截图延迟/缓存。
+- **关联与签名**：`GET /repos/jionbobby-commits/Hephaestus/commits/cd0d3d20d97722a2670f1457a63d3c4fe9d6bdf6` 的 `author.login` 为 `jionbobby-commits`（真实作者/提交者 `Bobby Zhang <jionbobby@gmail.com>`），证明该提交关联账户并已计入当天贡献。GitHub API 报告签名 `verified=false`、`reason=unknown_key`；本地 `git show --format=%G?` 为 `G`（Good，本地 SSH 签名验证通过）。本机专用公钥此前未注册到 GitHub（凭据缺少 `admin:public_key`），所以不宣称 GitHub 显示 Verified/SSH 已注册。
+- **邮箱验证边界**：已核对实际 Git author/committer 邮箱、GitHub 登录关联和贡献数；当前 stored credential scopes 为 `gist/repo/workflow`，`GET /user/emails` 返回 404、GraphQL 的 `viewer.email` 报 `INSUFFICIENT_SCOPES`，公开用户资料邮箱为 null。因此无法通过当前凭据独立列出“该邮箱已验证”；不把贡献计入冒充已验证邮件徽章，也不修改账户邮箱或另选身份来制造贡献。
 
 ## 13. 未完成事项与边界
 
