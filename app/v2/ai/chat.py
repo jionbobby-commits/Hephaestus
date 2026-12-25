@@ -367,6 +367,13 @@ class ChatService:
                     port, turn, assistant, finish_reason=finish_reason, usage=usage
                 )
             except AIError as exc:
+                if cancel.is_set():
+                    # stop() may win the race while the provider is blocking.
+                    # A late transport failure is a cancelled turn, not an error.
+                    assistant = port.update_message(
+                        assistant.id, status="stopped", error_code=None
+                    )
+                    return self._reply(port, turn, assistant)
                 assistant = port.update_message(
                     assistant.id,
                     content="".join(content),
@@ -375,6 +382,11 @@ class ChatService:
                 )
                 raise
             except Exception as exc:  # noqa: BLE001 - provider boundary
+                if cancel.is_set():
+                    assistant = port.update_message(
+                        assistant.id, status="stopped", error_code=None
+                    )
+                    return self._reply(port, turn, assistant)
                 logger.exception(
                     "AI chat failed conversation=%s message=%s",
                     turn.conversation_id,
@@ -406,7 +418,9 @@ class ChatService:
             with self.providers.call_slot():
                 result = self._collect_tool_result(port, turn, context, cancel)
             if cancel.is_set():
-                assistant = port.update_message(assistant.id, content="", status="stopped")
+                assistant = port.update_message(
+                    assistant.id, content="", status="stopped", error_code=None
+                )
                 return self._reply(port, turn, assistant)
             assistant = port.update_message(
                 assistant.id, content=result.content, status="complete"
@@ -416,14 +430,26 @@ class ChatService:
                 finish_reason=result.finish_reason, usage=result.usage,
             )
         except ToolLoopCancelled:
-            assistant = port.update_message(assistant.id, content="", status="stopped")
+            assistant = port.update_message(
+                assistant.id, content="", status="stopped", error_code=None
+            )
             return self._reply(port, turn, assistant)
         except AIError as exc:
+            if cancel.is_set():
+                assistant = port.update_message(
+                    assistant.id, content="", status="stopped", error_code=None
+                )
+                return self._reply(port, turn, assistant)
             port.update_message(
                 assistant.id, content="", status="error", error_code=exc.code
             )
             raise
         except Exception as exc:  # noqa: BLE001 - provider/tool boundary
+            if cancel.is_set():
+                assistant = port.update_message(
+                    assistant.id, content="", status="stopped", error_code=None
+                )
+                return self._reply(port, turn, assistant)
             # Deliberately no traceback: nested HTTP/JSON exceptions can contain
             # provider bodies. Persist only an allow-listed error code.
             logger.warning(
@@ -518,43 +544,57 @@ class ChatService:
             )
             yield _sse({"type": "done", "reply": reply.model_dump(mode="json")})
         except ToolLoopCancelled:
-            assistant = port.update_message(assistant.id, content="", status="stopped")
+            assistant = port.update_message(
+                assistant.id, content="", status="stopped", error_code=None
+            )
             yield _sse({"type": "stopped", "message": assistant.model_dump(mode="json")})
         except AIError as exc:
-            assistant = port.update_message(
-                assistant.id, content="", status="error", error_code=exc.code
-            )
-            yield _sse({
-                "type": "error",
-                "error": exc.to_response().model_dump(mode="json")["error"],
-                "message": assistant.model_dump(mode="json"),
-                "retryable": exc.retryable,
-            })
+            if cancel.is_set():
+                assistant = port.update_message(
+                    assistant.id, content="", status="stopped", error_code=None
+                )
+                yield _sse({"type": "stopped", "message": assistant.model_dump(mode="json")})
+            else:
+                assistant = port.update_message(
+                    assistant.id, content="", status="error", error_code=exc.code
+                )
+                yield _sse({
+                    "type": "error",
+                    "error": exc.to_response().model_dump(mode="json")["error"],
+                    "message": assistant.model_dump(mode="json"),
+                    "retryable": exc.retryable,
+                })
         except GeneratorExit:
             try:
-                port.update_message(assistant.id, content="", status="stopped")
+                port.update_message(assistant.id, content="", status="stopped", error_code=None)
             except NotFoundError:
                 pass
             raise
         except Exception as exc:  # noqa: BLE001 - provider/tool boundary
-            logger.warning(
-                "AI tool stream failed conversation=%s message=%s reason=%s",
-                turn.conversation_id, assistant.id, type(exc).__name__,
-            )
-            error = AIError(
-                "provider_unavailable", "生成回复失败，请稍后重试",
-                status_code=503, provider_id=turn.provider.id, retryable=True,
-                details={"reason": type(exc).__name__},
-            )
-            assistant = port.update_message(
-                assistant.id, content="", status="error", error_code=error.code
-            )
-            yield _sse({
-                "type": "error",
-                "error": error.to_response().model_dump(mode="json")["error"],
-                "message": assistant.model_dump(mode="json"),
-                "retryable": True,
-            })
+            if cancel.is_set():
+                assistant = port.update_message(
+                    assistant.id, content="", status="stopped", error_code=None
+                )
+                yield _sse({"type": "stopped", "message": assistant.model_dump(mode="json")})
+            else:
+                logger.warning(
+                    "AI tool stream failed conversation=%s message=%s reason=%s",
+                    turn.conversation_id, assistant.id, type(exc).__name__,
+                )
+                error = AIError(
+                    "provider_unavailable", "生成回复失败，请稍后重试",
+                    status_code=503, provider_id=turn.provider.id, retryable=True,
+                    details={"reason": type(exc).__name__},
+                )
+                assistant = port.update_message(
+                    assistant.id, content="", status="error", error_code=error.code
+                )
+                yield _sse({
+                    "type": "error",
+                    "error": error.to_response().model_dump(mode="json")["error"],
+                    "message": assistant.model_dump(mode="json"),
+                    "retryable": True,
+                })
         finally:
             self._unregister(turn)
 
@@ -659,56 +699,80 @@ class ChatService:
                         # the stream quietly instead of surfacing a write error.
                         return
                     except AIError as exc:
-                        assistant = port.update_message(
-                            assistant.id,
-                            content="".join(content),
-                            status="error",
-                            error_code=exc.code,
-                        )
-                        yield _sse(
-                            {
-                                "type": "error",
-                                "error": exc.to_response().model_dump(mode="json")["error"],
-                                "message": assistant.model_dump(mode="json"),
-                                "retryable": exc.retryable,
-                            }
-                        )
+                        if cancel.is_set():
+                            # Stop and error can race. The persisted terminal
+                            # state and SSE event must agree with stop winning.
+                            assistant = port.update_message(
+                                assistant.id, status="stopped", error_code=None
+                            )
+                            yield _sse(
+                                {
+                                    "type": "stopped",
+                                    "message": assistant.model_dump(mode="json"),
+                                }
+                            )
+                        else:
+                            assistant = port.update_message(
+                                assistant.id,
+                                content="".join(content),
+                                status="error",
+                                error_code=exc.code,
+                            )
+                            yield _sse(
+                                {
+                                    "type": "error",
+                                    "error": exc.to_response().model_dump(mode="json")["error"],
+                                    "message": assistant.model_dump(mode="json"),
+                                    "retryable": exc.retryable,
+                                }
+                            )
                     except GeneratorExit:
                         try:
                             port.update_message(
-                                assistant.id, content="".join(content), status="stopped"
+                                assistant.id, content="".join(content), status="stopped", error_code=None
                             )
                         except NotFoundError:
                             pass
                         raise
                     except Exception as exc:  # noqa: BLE001
-                        logger.exception(
-                            "AI chat stream failed conversation=%s message=%s",
-                            turn.conversation_id,
-                            turn.assistant_message.id,
-                        )
-                        error = AIError(
-                            "provider_unavailable",
-                            "生成回复失败，请稍后重试",
-                            status_code=503,
-                            provider_id=turn.provider.id,
-                            retryable=True,
-                            details={"reason": type(exc).__name__},
-                        )
-                        assistant = port.update_message(
-                            assistant.id,
-                            content="".join(content),
-                            status="error",
-                            error_code=error.code,
-                        )
-                        yield _sse(
-                            {
-                                "type": "error",
-                                "error": error.to_response().model_dump(mode="json")["error"],
-                                "message": assistant.model_dump(mode="json"),
-                                "retryable": True,
-                            }
-                        )
+                        if cancel.is_set():
+                            assistant = port.update_message(
+                                assistant.id, status="stopped", error_code=None
+                            )
+                            yield _sse(
+                                {
+                                    "type": "stopped",
+                                    "message": assistant.model_dump(mode="json"),
+                                }
+                            )
+                        else:
+                            logger.exception(
+                                "AI chat stream failed conversation=%s message=%s",
+                                turn.conversation_id,
+                                turn.assistant_message.id,
+                            )
+                            error = AIError(
+                                "provider_unavailable",
+                                "生成回复失败，请稍后重试",
+                                status_code=503,
+                                provider_id=turn.provider.id,
+                                retryable=True,
+                                details={"reason": type(exc).__name__},
+                            )
+                            assistant = port.update_message(
+                                assistant.id,
+                                content="".join(content),
+                                status="error",
+                                error_code=error.code,
+                            )
+                            yield _sse(
+                                {
+                                    "type": "error",
+                                    "error": error.to_response().model_dump(mode="json")["error"],
+                                    "message": assistant.model_dump(mode="json"),
+                                    "retryable": True,
+                                }
+                            )
                     finally:
                         self._unregister(turn)
             except NotFoundError:

@@ -1,6 +1,9 @@
 # 路线图
 
-## V3.0 开发中（2026-12-24 更新，未发布）
+## V3.0 开发中（2026-12-25 更新，未发布）
+
+- 2026-12-25 修复取消/停止后的迟到失败竞态：普通/工具、同步/SSE 路径在用户已停止后不再将消息覆盖为错误或发出迟到的错误/上游正文，4 条路径 × 2 类迟到异常共 8 个回归通过。AI 定向 157 passed、1 skipped，隔离全量 298 passed、1 skipped、2 warnings；并以实际本机无头后端 + 临时 SQLite + 本地模拟端点实测迟到 HTTP 500。没有扩大权限、改 UI/schema 或发布 V3，也没有补上真实 Ollama/Android 原生验收；详见[今日日报](v3/reports/2026-12-25-daily-development-report.md)。
+
 
 - 2026-12-24 完成两项协议兼容与安全加固：Ollama 历史工具消息对齐原生 `type/function.index`，并用参数化畸形载荷回归覆盖；上游 HTTP/响应正文错误不再外泄到 API、SSE 或会话错误，原始正文连摘录也不转发。仍无真实 Ollama 模型证据，不将模拟协议测试写入路线图的“已验收 Provider”列表；证据见[今日日报](v3/reports/2026-12-24-daily-development-report.md)。
 - 2026-12-24 将已验证的 `feat/v3-ai-tools-foundation`（原稳定基线 `b3ef124`）快进合入 `main`；首提交 `8bea94a` 已推送，默认分支源码现包含首个受控只读切片：用户每轮可在聊天显式勾选 `search_notes`、`get_note`、`list_tags` 的子集，默认不授权时仍为普通聊天；API/Provider 只接收当轮授予定义，工具经既有 DataPort 读取正常笔记/标签，过程有瞬时可见轨迹且不写笔记。

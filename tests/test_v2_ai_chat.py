@@ -29,6 +29,7 @@ from app.v2.ai.transport import (
     HttpResponse,
     HttpResponseStream,
     TransportConnectionError,
+    TransportTimeout,
 )
 from app.v2.contracts import ConversationCreate, SendMessageRequest
 from app.v2.dataport import SqlAlchemyDataPort
@@ -486,6 +487,60 @@ def test_stop_from_another_request_instance_cancels_live_stream(chat_env):
     assistant = [item for item in messages["items"] if item["role"] == "assistant"][-1]
     assert assistant["status"] == "stopped"
     assert assistant["content"] == "已生成"
+
+
+@pytest.mark.parametrize("failure", ["timeout", "unexpected"])
+@pytest.mark.parametrize("stream", [False, True], ids=["sync", "stream"])
+def test_stop_wins_over_late_provider_failure_in_ordinary_generation(chat_env, stream, failure):
+    env = chat_env
+    started = threading.Event()
+    release = threading.Event()
+    def late_failure():
+        yield _line("已生成")
+        started.set()
+        assert release.wait(5)
+        if failure == "timeout":
+            raise TransportTimeout("late simulated chat timeout")
+        raise RuntimeError("late simulated private chat failure")
+    env["transport"].route_stream(late_failure)
+    streaming_service = _service(env)
+    stopper = _service(env)
+    payload = SendMessageRequest(content="停止后上游才报错", stream=stream)
+    outcome = {}
+    events = []
+    def consume():
+        try:
+            if stream:
+                events.extend(streaming_service.stream_message(env["conversation"]["id"], payload))
+            else:
+                outcome["reply"] = streaming_service.send_message(env["conversation"]["id"], payload)
+        except BaseException as exc:  # asserted below, captured from the worker thread
+            outcome["raised"] = exc
+    worker = threading.Thread(target=consume, daemon=True)
+    worker.start()
+    assert started.wait(3)
+    stopped = stopper.stop(env["conversation"]["id"])
+    release.set()
+    worker.join(5)
+    assert not worker.is_alive()
+    assert stopped.stopped is True
+    assert "raised" not in outcome
+    assistant = env["client"].get(
+        f"/api/v2/ai/conversations/{env['conversation']['id']}/messages"
+    ).json()["items"][-1]
+    assert assistant["status"] == "stopped"
+    assert assistant["content"] == "已生成" and assistant["error_code"] is None
+    assert len(env["transport"].stream_calls) == 1
+    if stream:
+        joined = "".join(events)
+        assert '"type":"stopped"' in joined
+        assert '"type":"delta"' in joined
+        assert '"type":"error"' not in joined and '"type":"done"' not in joined
+        assert "late simulated" not in joined
+    else:
+        assert outcome["reply"].assistant_message.status == "stopped"
+        assert outcome["reply"].assistant_message.content == "已生成"
+        assert outcome["reply"].assistant_message.error_code is None
 
 
 def test_client_disconnect_marks_message_stopped_and_releases_lock(chat_env):

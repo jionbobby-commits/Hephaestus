@@ -22,7 +22,7 @@ from app.v2.ai.secrets import InMemorySecretStore
 from app.v2.ai.service import AIProviderService
 from app.v2.ai.tool_calling import ToolLoopBudget, ToolLoopCancelled, run_tool_loop
 from app.v2.ai.tools import NoteToolService
-from app.v2.ai.transport import HttpResponse, HttpResponseStream
+from app.v2.ai.transport import HttpResponse, HttpResponseStream, TransportTimeout
 from app.v2.contracts import (
     NoteCreate, RegenerateRequest, SendMessageRequest, TagCreate,
 )
@@ -752,6 +752,58 @@ def test_stop_cancels_waiting_tool_loop_across_service_instances(tool_env):
     assistant = _assistant(env)
     assert assistant["status"] == "stopped" and assistant["content"] == ""
     assert len(env["transport"].calls) == 1
+
+
+@pytest.mark.parametrize("failure", ["timeout", "unexpected"])
+@pytest.mark.parametrize("stream", [False, True], ids=["sync", "stream"])
+def test_stop_wins_over_late_provider_failure_in_tool_generation(tool_env, stream, failure):
+    env = tool_env
+    started = threading.Event()
+    release = threading.Event()
+    def late_failure(_):
+        started.set()
+        assert release.wait(5)
+        if failure == "timeout":
+            raise TransportTimeout("late simulated tool timeout")
+        raise RuntimeError("late simulated private tool failure")
+    env["transport"].route_function(late_failure)
+    streaming_service = _service(env)
+    stopper = _service(env)
+    outcome = {}
+    events = []
+    payload = SendMessageRequest(
+        content="停止后上游才报错", stream=stream, allowed_tools=["list_tags"]
+    )
+    def consume():
+        try:
+            if stream:
+                events.extend(streaming_service.stream_message(env["conversation"]["id"], payload))
+            else:
+                outcome["reply"] = streaming_service.send_message(env["conversation"]["id"], payload)
+        except BaseException as exc:  # asserted below, captured from the worker thread
+            outcome["raised"] = exc
+    worker = threading.Thread(target=consume, daemon=True)
+    worker.start()
+    assert started.wait(3)
+    stopped = stopper.stop(env["conversation"]["id"])
+    release.set()
+    worker.join(5)
+    assert not worker.is_alive()
+    assert stopped.stopped is True
+    assert "raised" not in outcome
+    assistant = _assistant(env)
+    assert assistant["status"] == "stopped"
+    assert assistant["content"] == "" and assistant["error_code"] is None
+    assert len(env["transport"].calls) == 1
+    if stream:
+        joined = "".join(events)
+        assert '"type":"stopped"' in joined
+        assert '"type":"error"' not in joined
+        assert '"type":"done"' not in joined and '"type":"tool_start"' not in joined
+        assert "late simulated" not in joined
+    else:
+        assert outcome["reply"].assistant_message.status == "stopped"
+        assert outcome["reply"].assistant_message.error_code is None
 
 
 def test_final_answer_over_assistant_limit_is_rejected(tool_env):

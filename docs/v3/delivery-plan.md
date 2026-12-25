@@ -3,6 +3,8 @@
 > **2026-12-23 更新：** V3-11 首个受控只读工具切片已实现并验证 FakeTransport、本机确定性模拟端点与实际桌面 UI；真实 Ollama/远程 Provider 未实测。Android 仅在临时目录生成 Capacitor 壳骨架，本机缺 JDK/Android SDK/设备，未产出 APK、未验证原生 SQLite/Keystore。以下未勾选条目是待办，不是发布日期承诺。证据与限制见[本轮报告](reports/2026-12-23-ai-tool-calling-android-validation.md)。
 
 > **2026-12-24 更新：** P1 继续补强而非宣称已达真实模型验收门：Ollama 原生历史工具消息的 `type/function.index` 已对齐并测试；上游错误正文改为完全不在错误/SSE/消息中透传，仅状态/安全端点。新增参数化畸形响应与错误边界回归。本机仍无真实 Ollama 模型；Android 原生验证仍被 JDK/SDK/设备条件阻塞。验证后主提交 `8bea94a` 已推送并快进合入 `main`，仍为未发布功能；完整结果与待办见[今日日报](reports/2026-12-24-daily-development-report.md)。
+>
+> **2026-12-25 更新：** P1 在既有只读切片上闭环取消状态一致性：用户停止后，普通/工具与同步/SSE 路径的迟到超时/HTTP 失败/异常不覆盖 `stopped` 或输出错误；8 项新增回归、隔离全量 298 passed、1 skipped、2 warnings，另有实际无头后端+临时 SQLite/DPAPI+本机模拟端点迟到 HTTP 500 复验。仍未达到真实模型验收门，Android 原生仍被 JDK/SDK/设备条件阻塞；本轮不改发布物/权限/UI，提交及远端证据见[今日日报](reports/2026-12-25-daily-development-report.md)。
 
 ## 1. 已完成与证据
 
@@ -13,6 +15,7 @@
 | V3-02 | 定向回归（新工具+现有 AI/DataPort/契约六套件）与完整回归/静态检查 | 定向 106 passed、1 skipped、2 warnings（8.12s）；完整 `pytest -q` 240 passed、1 skipped、2 warnings（275.49s）；compileall/四个前端脚本 node --check 通过；真实用户 DB 只读 hash 不变 |
 
 | V3-11 | 受控只读工具循环：OpenAI-compatible `tool_calls`/Ollama 原生工具、显式单轮 grant、预算/取消、瞬时 UI 轨迹、32 项新 Python 测试 | 已实现并自验；真实模型未验证；详见[2026-12-23 报告](reports/2026-12-23-ai-tool-calling-android-validation.md) |
+| V3-11b | 取消/停止竞态修复：迟到 Provider 失败不得覆盖用户停止终态；8 项确定性回归及真实本机无头模拟端点复验 | 已实现并自验；仍为显式授权的只读工具，无新写入/发布；真实模型/Android 未验收；详见[2026-12-25 日报](reports/2026-12-25-daily-development-report.md) |
 
 2026-12-22 基线阶段未写真实用户数据库，未修改当时 V2 运行行为/前端/安装包，未创建 V3 Release；2026-12-23 仅变更 V3 开发分支的 AI 后端/聊天前端/测试与文档，仍未发布或改动 stable V2 产物。
 

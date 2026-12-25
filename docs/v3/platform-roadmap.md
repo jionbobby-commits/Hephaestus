@@ -2,6 +2,8 @@
 
 > 依据：稳定基线 `b3ef124` 的代码审计；当前没有 Android/iOS 构建、Linux 客户端的实际运行证据。本文的选择是下一阶段实施建议，安装包/签名/商店发布均未发生。
 >
+> **2026-12-25 环境结论未变：** 今天修复的是 Windows 后端聊天取消状态，没有安装/新增 Android 工具链，也没有新的 APK/真机/原生 Keystore 证据。仍缺 `JAVA_HOME`/Java、Android SDK、设备或模拟器；宿主 TypeScript 6 项契约与 tsc 只作既有宿主基线，不改变 Android 原生阻塞结论。见[12-25 日报](reports/2026-12-25-daily-development-report.md)。
+>
 > **2026-12-23 验证增量：** 只在系统临时目录生成过 Capacitor 9.2.1 Android 壳骨架并尝试 `assembleDebug`，因缺少 JDK 报 `JAVA_HOME is not set`，没有 APK/模拟器/真机结果；原生 SQLite 事务、附件落盘、Keystore 仍未验证，正式 `mobile/` 未改。现有 TypeScript DataPort 的 6 个 Node 契约测试和独立宿主 Node 预检仅属宿主证据，不能当 Android 验收。详见[本轮报告](reports/2026-12-23-ai-tool-calling-android-validation.md)。
 
 ## 1. 推荐路线一页表

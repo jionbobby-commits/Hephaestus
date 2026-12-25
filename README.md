@@ -24,6 +24,8 @@ V2.0.0 安装包大小为 22,645,118 字节，SHA256 为 `D8CB302E652EB40915FD96
 > **V3.0 开发中，尚未发布。** 2026-12-24 经回归后已快进合入 `main` 的源码包含受控只读工具调用：用户可在下一轮聊天中显式勾选 `search_notes`、`get_note`、`list_tags` 的子集，默认不授权、不暴露工具，工具不写笔记且不返回附件内容。当前仅验证协议适配器、确定性 fake transport 与本机模拟端点，真实 Ollama/付费模型与 Android 原生构建仍未验收；没有 AI 写入/批准/审计/撤销、移动原生客户端或同步。详见 [V3.0 开发基线](docs/v3/README.md)与[本轮报告](docs/v3/reports/2026-12-23-ai-tool-calling-android-validation.md)；稳定下载与既有资产不变。
 >
 > **2026-12-24 验证加固：** 按 Ollama 原生工具消息的 `type/function.index` 格式回传历史调用，并对齐畸形工具响应；上游 HTTP 错误正文不再通过响应、错误详情或会话消息外泄，仅保留状态与安全端点。本机仍无真实 Ollama 模型可测；详见[今日报告](docs/v3/reports/2026-12-24-daily-development-report.md)。
+>
+> **2026-12-25 回归修复：** 取消/停止优先于迟到上游失败或异常；普通/工具、同步/SSE 路径保留已停止消息为 `stopped`，不再事后变成错误或输出迟到的上游正文。隔离完整回归 298 passed、1 skipped、2 warnings；另以实际本机无头 FastAPI、临时 SQLite/DPAPI 与本地模拟端点验证迟到 HTTP 500。权限、UI 与发布物未改；真实 Ollama/Android 原生仍未验收，详见[今日日报](docs/v3/reports/2026-12-25-daily-development-report.md)。
 
 ## 工作台
 
