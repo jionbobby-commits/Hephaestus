@@ -2,6 +2,8 @@
 
 > **2026-12-25 状态增量：** 原审计快照保留；只读工具切片在已合入的 V3 源码中继续修复取消竞态，用户停止后迟到的 Provider 失败不会覆盖消息状态。证据见[12-25 日报](reports/2026-12-25-daily-development-report.md)；无新架构组件、写入工具、原生平台或发布。
 >
+> **2026-12-26 状态增量：** 原审计快照保留；在 `SqlAlchemyDataPort` 增加仅针对 AI assistant `pending/streaming` 的条件更新，聊天同步/SSE/工具写入与 stop 竞争由持久化 CAS 决定唯一终态，早登记取消事件封住转交 worker 前窗口。该栅栏不是一般 notes revision CAS 的替代，也不新增表、迁移、权限、UI 或发布；实际验证范围见[12-26 日报](reports/2026-12-26-daily-development-report.md)。
+>
 > **2026-12-23 状态增量：** 原始只读审计保留作为基线；本轮新增受控只读工具循环与聊天 UI，两个 Provider 适配器的 tool-calling 路径只做 FakeTransport/本机模拟 HTTP 实测；无真实模型与 Android 原生验收。未实现写入/持久审批/审计/撤销。证据见[本轮报告](reports/2026-12-23-ai-tool-calling-android-validation.md)。12-24 完成协议加固与全量回归后将源码快进合入 main（`8bea94a`），V3 仍未发布。
 
 > 范围：以稳定基线 `b3ef124`、V2.0.2-rc.1 当前工作树为只读依据。本文结合源码检查与只读子审计；除本文明确列出的本次实际测试外，不将历史测试数字、文档规划或静态推断写成已运行证据。真实用户数据库全程未写入。
@@ -12,7 +14,7 @@
 - 最值得复用的资产是统一数据契约、`SqlAlchemyDataPort`、V2 HTTP API、静态资源以及移动目录中已开始的 TypeScript 契约/DataPort。
 - `static/` 有响应式 CSS，但不是移动 App：依赖经典全局脚本、桌面 DOM 和 `window.pywebview` 桥接。`mobile/` 只有本地数据内核及 Node 开发适配器，没有可安装的 Android/iOS 应用。
 - 审计起点时 AI 仅有会话聊天、人格、流式输出与 Provider 配置；2026-12-23 起已增受控只读工具切片（见顶部状态与工具治理文档），仍无附件读取、写入、审批、审计或撤销。传统 API 也没有用户身份认证，当前信任边界是本机单用户。
-- 当前存在单机 revision、前端 pending journal、备份恢复和显式迁移，但没有跨设备同步协议。revision 检查也尚非所有写操作的原子 CAS。
+- 当前存在单机 revision、前端 pending journal、备份恢复和显式迁移，但没有跨设备同步协议。revision 检查也尚非所有写操作的原子 CAS；12-26 仅为 AI 消息生命周期新增 owner 层条件更新，不改变这个整体边界。
 - 2026-12-22 首片是[只读笔记工具层](tool-governance.md)；2026-12-23 已接入受控 Provider 循环和现有聊天 UI（显式单轮授权、默认关闭、只读）。仍是未发布的开发源码验证（12-24 已合入 main），不是完整 V3 发布。
 
 ## 2. 运行架构与可复用边界
@@ -69,6 +71,8 @@ Windows 数据默认位于 `%LOCALAPPDATA%\Hephaestus`（数据库 `hephaestus.d
 | SQLite busy_timeout、按数据库路径 OS 建议锁 | 只协调遵守协议的本机进程，不提供网络一致性或跨设备锁 |
 
 源码审计还确认：`update_note` 的 revision 检查与其后的 ORM commit 不是 SQLite 层原子比较并交换；AI apply 或多端同步需要服务端状态条件更新/`BEGIN IMMEDIATE`/显式冲突策略，不能直接依赖现有可选 revision。
+
+2026-12-26 后续：AI assistant 生成生命周期已在自己的 owner 方法中使用 SQL 条件 UPDATE，stop/完成/错误只有一个持久化终态胜出；这不使 notes revision 检查原子化，也不提供 AI 写入、同步或通用审批幂等。
 
 ## 7. 数据迁移、备份与真实用户数据
 

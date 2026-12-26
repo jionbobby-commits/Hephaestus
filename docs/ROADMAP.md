@@ -1,6 +1,8 @@
 # 路线图
 
-## V3.0 开发中（2026-12-25 更新，未发布）
+## V3.0 开发中（2026-12-26 更新，未发布）
+
+- 2026-12-26 加固会话生命周期的并发终态：AI assistant 的在途写入改用 owner 层条件更新栅栏（仅 pending/streaming），停止与完成/错误竞争只允许一个终态胜出，重复停止幂等，迟到成功/失败不复活或覆盖已停止正文。新增 15 项生命周期回归；AI 定向 172 passed、1 skipped、2 warnings，隔离全量 313 passed、1 skipped、2 warnings（271.07s）；实际无头后端与临时 SQLite/本地模拟 Provider 三组并发停止通过。权限、UI/schema、发布物未变；真实 Ollama/Android 原生仍未验收，详见[今日日报](v3/reports/2026-12-26-daily-development-report.md)。
 
 - 2026-12-25 修复取消/停止后的迟到失败竞态：普通/工具、同步/SSE 路径在用户已停止后不再将消息覆盖为错误或发出迟到的错误/上游正文，4 条路径 × 2 类迟到异常共 8 个回归通过。AI 定向 157 passed、1 skipped，隔离全量 298 passed、1 skipped、2 warnings；并以实际本机无头后端 + 临时 SQLite + 本地模拟端点实测迟到 HTTP 500。没有扩大权限、改 UI/schema 或发布 V3，也没有补上真实 Ollama/Android 原生验收；详见[今日日报](v3/reports/2026-12-25-daily-development-report.md)。
 

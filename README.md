@@ -26,6 +26,8 @@ V2.0.0 安装包大小为 22,645,118 字节，SHA256 为 `D8CB302E652EB40915FD96
 > **2026-12-24 验证加固：** 按 Ollama 原生工具消息的 `type/function.index` 格式回传历史调用，并对齐畸形工具响应；上游 HTTP 错误正文不再通过响应、错误详情或会话消息外泄，仅保留状态与安全端点。本机仍无真实 Ollama 模型可测；详见[今日报告](docs/v3/reports/2026-12-24-daily-development-report.md)。
 >
 > **2026-12-25 回归修复：** 取消/停止优先于迟到上游失败或异常；普通/工具、同步/SSE 路径保留已停止消息为 `stopped`，不再事后变成错误或输出迟到的上游正文。隔离完整回归 298 passed、1 skipped、2 warnings；另以实际本机无头 FastAPI、临时 SQLite/DPAPI 与本地模拟端点验证迟到 HTTP 500。权限、UI 与发布物未改；真实 Ollama/Android 原生仍未验收，详见[今日日报](docs/v3/reports/2026-12-25-daily-development-report.md)。
+>
+> **2026-12-26 生命周期加固：** 为 AI assistant 消息增加 owner 层条件更新：停止请求与完成/错误写入竞态时只有一个持久化终态胜出，重复停止幂等，迟到成功/失败不能覆盖已停止消息或恢复旧正文。普通/工具、同步/SSE 路径均在状态转换前受持久化状态栅栏约束；新增 15 项生命周期回归，AI 定向 172 passed、1 skipped、2 warnings，隔离全量 313 passed、1 skipped、2 warnings（271.07s）。另有实际无头 FastAPI/uvicorn、临时 SQLite/DPAPI、本地确定性模拟 Provider 的三组并发停止验证（不是真实模型或桌面 GUI 验收）。未改权限、前端、schema 或发布物；真实 Ollama/Android 原生仍未验收，详见[今日日报](docs/v3/reports/2026-12-26-daily-development-report.md)。
 
 ## 工作台
 

@@ -9,7 +9,7 @@ import json
 import uuid
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from app.v2.attachments import begin_immediate_write, remove_attachment_files
@@ -758,6 +758,54 @@ class SqlAlchemyDataPort:
         self.session.commit()
         self.session.refresh(row)
         return self._message_public(row)
+
+    def update_message_if_status(
+        self,
+        message_id: str,
+        *,
+        expected_statuses: tuple[str, ...],
+        content: str | object = _UNSET,
+        status: str | object = _UNSET,
+        error_code: str | None | object = _UNSET,
+    ) -> MessageRead | None:
+        """Compare-and-set a message only while it is still non-terminal.
+
+        Generation writers and POST /stop use separate sessions. A conditional
+        UPDATE fences those writers: after stop owns the row, a delayed worker
+        cannot resurrect it or replace the terminal status/error code. An empty
+        match is not an error; callers re-read the current row to decide whether
+        the turn was stopped, recovered, or deleted.
+        """
+        values: dict[str, Any] = {
+            "revision": MessageV2.revision + 1,
+            "updated_at": utc_now_iso(),
+        }
+        if content is not _UNSET:
+            values["content"] = str(content)
+        if status is not _UNSET:
+            values["status"] = str(status)
+        if error_code is not _UNSET:
+            values["error_code"] = error_code
+        updated = self.session.execute(
+            update(MessageV2)
+            .where(
+                MessageV2.id == message_id,
+                MessageV2.status.in_(tuple(expected_statuses)),
+            )
+            .values(**values)
+            .execution_options(synchronize_session=False)
+        )
+        if updated.rowcount != 1:
+            # Update matched nothing; discard any stale cached instance before
+            # the caller reads the row another request may just have committed.
+            self.session.rollback()
+            self.session.expire_all()
+            return None
+        self.session.commit()
+        # Sessions intentionally disable expire-on-commit. Expire explicitly so
+        # a cached ORM row (and this method's own public reply) reflects the CAS.
+        self.session.expire_all()
+        return self.get_message(message_id)
 
     def recover_stale_messages(
         self, conversation_id: str, *, older_than_seconds: int = 120

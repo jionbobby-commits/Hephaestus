@@ -5,6 +5,8 @@
 > **2026-12-24 更新：** P1 继续补强而非宣称已达真实模型验收门：Ollama 原生历史工具消息的 `type/function.index` 已对齐并测试；上游错误正文改为完全不在错误/SSE/消息中透传，仅状态/安全端点。新增参数化畸形响应与错误边界回归。本机仍无真实 Ollama 模型；Android 原生验证仍被 JDK/SDK/设备条件阻塞。验证后主提交 `8bea94a` 已推送并快进合入 `main`，仍为未发布功能；完整结果与待办见[今日日报](reports/2026-12-24-daily-development-report.md)。
 >
 > **2026-12-25 更新：** P1 在既有只读切片上闭环取消状态一致性：用户停止后，普通/工具与同步/SSE 路径的迟到超时/HTTP 失败/异常不覆盖 `stopped` 或输出错误；8 项新增回归、隔离全量 298 passed、1 skipped、2 warnings，另有实际无头后端+临时 SQLite/DPAPI+本机模拟端点迟到 HTTP 500 复验。仍未达到真实模型验收门，Android 原生仍被 JDK/SDK/设备条件阻塞；本轮不改发布物/权限/UI，提交及远端证据见[今日日报](reports/2026-12-25-daily-development-report.md)。
+>
+> **2026-12-26 更新：** P1 再补会话生命周期：先前修复只保证迟到错误不改取消终态，本轮审计发现并修复完成写入先被调度、或 stop 抢在 streaming 转换前时的真实覆盖窗口。AI assistant owner 条件更新栅栏、早登记每回合取消事件、重复停止幂等与失权 worker 不写不复活正文已落地；15 项新生命周期测试（初始8项失败）、AI 定向172 passed、隔离全量313 passed/1 skipped/2 warnings，并以实际无头后端+临时 SQLite/DPAPI+模拟端点验证三组并发停止。以下 P1 真实模型/Android 原生验收门均未降低要求，未改权限/UI/schema/发布物；提交/流水/贡献以[今日日报](reports/2026-12-26-daily-development-report.md)回填为准。
 
 ## 1. 已完成与证据
 
@@ -16,6 +18,7 @@
 
 | V3-11 | 受控只读工具循环：OpenAI-compatible `tool_calls`/Ollama 原生工具、显式单轮 grant、预算/取消、瞬时 UI 轨迹、32 项新 Python 测试 | 已实现并自验；真实模型未验证；详见[2026-12-23 报告](reports/2026-12-23-ai-tool-calling-android-validation.md) |
 | V3-11b | 取消/停止竞态修复：迟到 Provider 失败不得覆盖用户停止终态；8 项确定性回归及真实本机无头模拟端点复验 | 已实现并自验；仍为显式授权的只读工具，无新写入/发布；真实模型/Android 未验收；详见[2026-12-25 日报](reports/2026-12-25-daily-development-report.md) |
+| V3-11c | 会话生命周期持久化栅栏：停止/完成、状态转换/停止、重复停止、迟到 CAS 与文件数据库并发 stop；不新增 schema | 已实现并自验；15 项新回归、定向172与隔离全量313通过、实际无头模拟端点三类场景通过；真实模型/Android/发布未验收；详见[2026-12-26 日报](reports/2026-12-26-daily-development-report.md) |
 
 2026-12-22 基线阶段未写真实用户数据库，未修改当时 V2 运行行为/前端/安装包，未创建 V3 Release；2026-12-23 仅变更 V3 开发分支的 AI 后端/聊天前端/测试与文档，仍未发布或改动 stable V2 产物。
 

@@ -1,6 +1,12 @@
 # 更新记录
 
-## V3.0 开发中（未发布，2026-12-25 更新）
+## V3.0 开发中（未发布，2026-12-26 更新）
+
+### 2026-12-26：会话生命周期并发栅栏（开发中，未发布）
+
+- 修复 AI assistant 消息的停止/正常完成、状态转换/停止与迟到结果竞态。`SqlAlchemyDataPort.update_message_if_status` 提供 owner 层 SQLite 条件更新（仅 `pending/streaming`）；`ChatService.stop` 先以 CAS 获取终态，只有胜者设置取消事件，重复/终态停止返回 `stopped=false` 且不改正文、revision 或时间戳。同步/SSE 普通与工具路径的生成内容、完成、错误、断开都走同一栅栏，取消事件在生成工作前登记，失去所有权的 worker 不写终态、不发后续进度或错误事件，重新读取实际持久化终态。
+- 新增 `tests/test_v2_ai_lifecycle.py` 15 项回归：8 项确定性竞态（普通/工具 × 同步/SSE；先调度完成写入或先调度 streaming 转换再停止），重复停止幂等、4 项终态消息不变、独立文件 SQLite 6 线程同时停止仅一个胜者、过期恢复消息不会被迟到 CAS 覆盖。修复前 8 项竞态回归均得到 `complete` 而非期望 `stopped`；修复后生命周期 15 passed，AI 定向 172 passed、1 skipped、2 warnings（11.62s），隔离完整回归 313 passed、1 skipped、2 warnings（271.07s）。
+- 实际无头 FastAPI/uvicorn + 临时 SQLite/DPAPI + 明确标注“非真实模型”的本机确定性 HTTP Provider 三组场景通过：工具轮、普通同步与普通 SSE 各 4 个并发 stop 仅一个 `stopped=true`、重复 stop 不再改 revision，迟到成功标记不进入响应/历史/落库/日志，普通已存部分正文保留。不是 Ollama/真实模型、原生 GUI 或 Android 验收；未改权限、前端、工具范围、schema 或发布物。提交、远端流水线/贡献与限制见[2026-12-26 日报](docs/v3/reports/2026-12-26-daily-development-report.md)。
 
 ### 2026-12-25：停止优先于迟到失败（开发中，未发布）
 

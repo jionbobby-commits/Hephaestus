@@ -75,6 +75,18 @@ class _Turn:
     # Per-request read-only grant. Empty keeps the original streaming path and
     # exposes no tool definitions to the provider at all.
     allowed_tools: tuple[str, ...] = ()
+    # Installed in _SHARED_ACTIVE before any generation work. It is the same
+    # event the provider and tool loop observe, including when /stop arrives
+    # before the first status transition or while a handler is unwinding.
+    cancel: threading.Event = field(default_factory=threading.Event, repr=False)
+
+
+class _LifecycleLost(Exception):
+    """This worker no longer owns the message row; carry its committed state."""
+
+    def __init__(self, message: MessageRead) -> None:
+        super().__init__(message.id)
+        self.message = message
 
 
 class ChatService:
@@ -187,13 +199,24 @@ class ChatService:
                         break
         if target is None or target.role != "assistant":
             return StopGenerationResult(stopped=False, message=target)
+        if target.status not in {"pending", "streaming"}:
+            return StopGenerationResult(stopped=False, message=target)
+        # Commit the terminal state first. Only the CAS winner may wake the
+        # worker; a losing stop must not inject its event into a turn that
+        # already committed complete/error. A worker that saw cancel.is_set()
+        # false is similarly fenced out by the row below it is about to write.
+        updated = self.port.update_message_if_status(
+            target.id,
+            expected_statuses=("pending", "streaming"),
+            status="stopped",
+            error_code=None,
+        )
+        if updated is None:
+            return StopGenerationResult(stopped=False, message=self.port.get_message(target.id))
         event = self._event_for(target.id)
         if event is not None:
             event.set()
-        if target.status in {"pending", "streaming"}:
-            updated = self.port.update_message(target.id, status="stopped")
-            return StopGenerationResult(stopped=True, message=updated)
-        return StopGenerationResult(stopped=False, message=target)
+        return StopGenerationResult(stopped=True, message=updated)
 
     # ---------- turn setup ----------
 
@@ -228,8 +251,15 @@ class ChatService:
                         assistant = self.port.append_message(
                             conversation_id, role="assistant", content="", status="pending"
                         )
-                    provider, adapter, system_prompt = self._resolve(conversation)
-                    return _Turn(
+                    try:
+                        provider, adapter, system_prompt = self._resolve(conversation)
+                    except AIError as exc:
+                        self.port.update_message_if_status(
+                            assistant.id, expected_statuses=("pending", "streaming"),
+                            status="error", error_code=exc.code,
+                        )
+                        raise
+                    turn = _Turn(
                         conversation_id=conversation_id,
                         user_message=existing,
                         assistant_message=assistant,
@@ -239,6 +269,8 @@ class ChatService:
                         lock=lock,
                         allowed_tools=tuple(payload.allowed_tools),
                     )
+                    self._register(turn)
+                    return turn
             user = self.port.append_message(
                 conversation_id,
                 role="user",
@@ -251,11 +283,12 @@ class ChatService:
             try:
                 provider, adapter, system_prompt = self._resolve(conversation)
             except AIError as exc:
-                self.port.update_message(
-                    assistant.id, status="error", error_code=exc.code
+                self.port.update_message_if_status(
+                    assistant.id, expected_statuses=("pending", "streaming"),
+                    status="error", error_code=exc.code,
                 )
                 raise
-            return _Turn(
+            turn = _Turn(
                 conversation_id=conversation_id,
                 user_message=user,
                 assistant_message=assistant,
@@ -265,6 +298,8 @@ class ChatService:
                 lock=lock,
                 allowed_tools=tuple(payload.allowed_tools),
             )
+            self._register(turn)
+            return turn
         except Exception:
             self._release_lock(conversation_id, lock)
             raise
@@ -291,9 +326,12 @@ class ChatService:
             try:
                 provider, adapter, system_prompt = self._resolve(conversation)
             except AIError as exc:
-                self.port.update_message(reset.id, status="error", error_code=exc.code)
+                self.port.update_message_if_status(
+                    reset.id, expected_statuses=("pending", "streaming"),
+                    status="error", error_code=exc.code,
+                )
                 raise
-            return _Turn(
+            turn = _Turn(
                 conversation_id=conversation_id,
                 user_message=user,
                 assistant_message=reset,
@@ -303,6 +341,8 @@ class ChatService:
                 lock=lock,
                 allowed_tools=allowed_tools,
             )
+            self._register(turn)
+            return turn
         except Exception:
             self._release_lock(conversation_id, lock)
             raise
@@ -325,129 +365,138 @@ class ChatService:
         if turn.provider is None or turn.adapter is None:
             return self._reply(self.port, turn, turn.assistant_message)
         with self._port_scope() as port:
-            assistant = port.get_message(turn.assistant_message.id)
-            if assistant.status == "stopped" or assistant.id in self._active_ids():
+            try:
+                return self._run_sync_active(port, turn)
+            except _LifecycleLost as lost:
+                return self._reply(port, turn, lost.message)
+            finally:
+                self._unregister(turn)
+
+    def _run_sync_active(self, port: SqlAlchemyDataPort, turn: _Turn) -> ChatReply:
+        assistant = port.get_message(turn.assistant_message.id)
+        if assistant.status != "pending":
+            return self._reply(port, turn, assistant)
+        context = self._context(port, turn)
+        if turn.allowed_tools:
+            return self._run_tools_sync(port, turn, context)
+        cancel = self._register(turn)
+        try:
+            assistant = self._write_active(port, turn, status="streaming")
+            if cancel.is_set():
+                assistant = self._write_active(port, turn, status="stopped", error_code=None)
                 return self._reply(port, turn, assistant)
-            context = self._context(port, turn)
-            if turn.allowed_tools:
-                return self._run_tools_sync(port, turn, context)
-            assistant = port.update_message(assistant.id, status="streaming")
             content: list[str] = []
             total_chars = 0
             finish_reason = None
             usage: AIChatUsage | None = None
-            cancel = self._register(turn)
-            try:
-                with self.providers.call_slot():
-                    for delta in turn.adapter.chat_stream(
-                        turn.provider, context, turn.system_prompt, cancel_event=cancel
-                    ):
-                        if cancel.is_set():
-                            break
-                        if delta.text:
-                            content.append(delta.text)
-                            total_chars += len(delta.text)
-                            if total_chars > MAX_ASSISTANT_CHARS:
-                                raise AIError(
-                                    "invalid_provider_response",
-                                    "模型响应超过长度上限",
-                                    status_code=502,
-                                    provider_id=turn.provider.id,
-                                )
-                            assistant = port.update_message(
-                                assistant.id, content="".join(content)
+            with self.providers.call_slot():
+                for delta in turn.adapter.chat_stream(
+                    turn.provider, context, turn.system_prompt, cancel_event=cancel
+                ):
+                    if cancel.is_set():
+                        break
+                    if delta.text:
+                        content.append(delta.text)
+                        total_chars += len(delta.text)
+                        if total_chars > MAX_ASSISTANT_CHARS:
+                            raise AIError(
+                                "invalid_provider_response",
+                                "模型响应超过长度上限",
+                                status_code=502,
+                                provider_id=turn.provider.id,
                             )
-                        if delta.finish_reason:
-                            finish_reason = delta.finish_reason
-                        if delta.usage:
-                            usage = delta.usage
-                final_status = "stopped" if cancel.is_set() else "complete"
-                assistant = port.update_message(assistant.id, status=final_status)
-                return self._reply(
-                    port, turn, assistant, finish_reason=finish_reason, usage=usage
+                        assistant = self._write_active(port, turn, content="".join(content))
+                    if delta.finish_reason:
+                        finish_reason = delta.finish_reason
+                    if delta.usage:
+                        usage = delta.usage
+            if cancel.is_set():
+                assistant = self._write_active(port, turn, status="stopped", error_code=None)
+            else:
+                assistant = self._write_active(
+                    port, turn, content="".join(content), status="complete", error_code=None
                 )
-            except AIError as exc:
-                if cancel.is_set():
-                    # stop() may win the race while the provider is blocking.
-                    # A late transport failure is a cancelled turn, not an error.
-                    assistant = port.update_message(
-                        assistant.id, status="stopped", error_code=None
-                    )
-                    return self._reply(port, turn, assistant)
-                assistant = port.update_message(
-                    assistant.id,
-                    content="".join(content),
-                    status="error",
-                    error_code=exc.code,
-                )
-                raise
-            except Exception as exc:  # noqa: BLE001 - provider boundary
-                if cancel.is_set():
-                    assistant = port.update_message(
-                        assistant.id, status="stopped", error_code=None
-                    )
-                    return self._reply(port, turn, assistant)
-                logger.exception(
-                    "AI chat failed conversation=%s message=%s",
-                    turn.conversation_id,
-                    turn.assistant_message.id,
-                )
-                error = AIError(
-                    "provider_unavailable",
-                    "生成回复失败，请稍后重试",
-                    status_code=503,
-                    provider_id=turn.provider.id,
-                    retryable=True,
-                    details={"reason": type(exc).__name__},
-                )
-                port.update_message(
-                    assistant.id,
-                    content="".join(content),
-                    status="error",
-                    error_code=error.code,
-                )
-                raise error from exc
-            finally:
-                self._unregister(turn)
+            return self._reply(
+                port, turn, assistant, finish_reason=finish_reason, usage=usage
+            )
+        except _LifecycleLost:
+            raise
+        except AIError as exc:
+            if cancel.is_set():
+                # stop() commits first and only its CAS winner sets this event.
+                assistant = self._write_active(port, turn, status="stopped", error_code=None)
+                return self._reply(port, turn, assistant)
+            assistant = self._write_active(
+                port, turn, content="".join(content), status="error", error_code=exc.code
+            )
+            raise
+        except Exception as exc:  # noqa: BLE001 - provider boundary
+            if cancel.is_set():
+                assistant = self._write_active(port, turn, status="stopped", error_code=None)
+                return self._reply(port, turn, assistant)
+            logger.exception(
+                "AI chat failed conversation=%s message=%s",
+                turn.conversation_id,
+                turn.assistant_message.id,
+            )
+            error = AIError(
+                "provider_unavailable",
+                "生成回复失败，请稍后重试",
+                status_code=503,
+                provider_id=turn.provider.id,
+                retryable=True,
+                details={"reason": type(exc).__name__},
+            )
+            self._write_active(
+                port, turn, content="".join(content), status="error", error_code=error.code
+            )
+            raise error from exc
 
-    def _run_tools_sync(self, port, turn: _Turn, context) -> ChatReply:
+    def _run_tools_sync(self, port: SqlAlchemyDataPort, turn: _Turn, context) -> ChatReply:
         """Bounded sync tool loop. The assistant row only receives the final answer."""
-        assistant = port.update_message(turn.assistant_message.id, status="streaming")
         cancel = self._register(turn)
         try:
+            assistant = self._write_active(port, turn, status="streaming")
+            if cancel.is_set():
+                assistant = self._write_active(
+                    port, turn, content="", status="stopped", error_code=None
+                )
+                return self._reply(port, turn, assistant)
             with self.providers.call_slot():
                 result = self._collect_tool_result(port, turn, context, cancel)
             if cancel.is_set():
-                assistant = port.update_message(
-                    assistant.id, content="", status="stopped", error_code=None
+                assistant = self._write_active(
+                    port, turn, content="", status="stopped", error_code=None
                 )
                 return self._reply(port, turn, assistant)
-            assistant = port.update_message(
-                assistant.id, content=result.content, status="complete"
+            assistant = self._write_active(
+                port, turn, content=result.content, status="complete", error_code=None
             )
             return self._reply(
                 port, turn, assistant,
                 finish_reason=result.finish_reason, usage=result.usage,
             )
+        except _LifecycleLost:
+            raise
         except ToolLoopCancelled:
-            assistant = port.update_message(
-                assistant.id, content="", status="stopped", error_code=None
+            assistant = self._write_active(
+                port, turn, content="", status="stopped", error_code=None
             )
             return self._reply(port, turn, assistant)
         except AIError as exc:
             if cancel.is_set():
-                assistant = port.update_message(
-                    assistant.id, content="", status="stopped", error_code=None
+                assistant = self._write_active(
+                    port, turn, content="", status="stopped", error_code=None
                 )
                 return self._reply(port, turn, assistant)
-            port.update_message(
-                assistant.id, content="", status="error", error_code=exc.code
+            self._write_active(
+                port, turn, content="", status="error", error_code=exc.code
             )
             raise
         except Exception as exc:  # noqa: BLE001 - provider/tool boundary
             if cancel.is_set():
-                assistant = port.update_message(
-                    assistant.id, content="", status="stopped", error_code=None
+                assistant = self._write_active(
+                    port, turn, content="", status="stopped", error_code=None
                 )
                 return self._reply(port, turn, assistant)
             # Deliberately no traceback: nested HTTP/JSON exceptions can contain
@@ -461,13 +510,12 @@ class ChatService:
                 status_code=503, provider_id=turn.provider.id, retryable=True,
                 details={"reason": type(exc).__name__},
             )
-            port.update_message(
-                assistant.id, content="", status="error", error_code=error.code
+            self._write_active(
+                port, turn, content="", status="error", error_code=error.code
             )
             raise error from exc
         finally:
             self._unregister(turn)
-
     def _collect_tool_result(self, port, turn: _Turn, context, cancel) -> ToolLoopResult:
         for event in run_tool_loop(
             adapter=turn.adapter,
@@ -531,11 +579,13 @@ class ChatService:
                     status_code=502, provider_id=turn.provider.id,
                 )
             if cancel.is_set():
-                assistant = port.update_message(assistant.id, content="", status="stopped")
+                assistant = self._write_active(
+                    port, turn, content="", status="stopped", error_code=None
+                )
                 yield _sse({"type": "stopped", "message": assistant.model_dump(mode="json")})
                 return
-            assistant = port.update_message(
-                assistant.id, content=result.content, status="complete"
+            assistant = self._write_active(
+                port, turn, content=result.content, status="complete", error_code=None
             )
             yield _sse({"type": "delta", "message_id": assistant.id, "text": result.content})
             reply = self._reply(
@@ -543,20 +593,23 @@ class ChatService:
                 finish_reason=result.finish_reason, usage=result.usage,
             )
             yield _sse({"type": "done", "reply": reply.model_dump(mode="json")})
+        except _LifecycleLost:
+            # The outer stream owns the single terminal event for a lost fence.
+            raise
         except ToolLoopCancelled:
-            assistant = port.update_message(
-                assistant.id, content="", status="stopped", error_code=None
+            assistant = self._write_active(
+                port, turn, content="", status="stopped", error_code=None
             )
             yield _sse({"type": "stopped", "message": assistant.model_dump(mode="json")})
         except AIError as exc:
             if cancel.is_set():
-                assistant = port.update_message(
-                    assistant.id, content="", status="stopped", error_code=None
+                assistant = self._write_active(
+                    port, turn, content="", status="stopped", error_code=None
                 )
                 yield _sse({"type": "stopped", "message": assistant.model_dump(mode="json")})
             else:
-                assistant = port.update_message(
-                    assistant.id, content="", status="error", error_code=exc.code
+                assistant = self._write_active(
+                    port, turn, content="", status="error", error_code=exc.code
                 )
                 yield _sse({
                     "type": "error",
@@ -566,14 +619,17 @@ class ChatService:
                 })
         except GeneratorExit:
             try:
-                port.update_message(assistant.id, content="", status="stopped", error_code=None)
+                port.update_message_if_status(
+                    assistant.id, expected_statuses=("pending", "streaming"),
+                    content="", status="stopped", error_code=None,
+                )
             except NotFoundError:
                 pass
             raise
         except Exception as exc:  # noqa: BLE001 - provider/tool boundary
             if cancel.is_set():
-                assistant = port.update_message(
-                    assistant.id, content="", status="stopped", error_code=None
+                assistant = self._write_active(
+                    port, turn, content="", status="stopped", error_code=None
                 )
                 yield _sse({"type": "stopped", "message": assistant.model_dump(mode="json")})
             else:
@@ -586,8 +642,8 @@ class ChatService:
                     status_code=503, provider_id=turn.provider.id, retryable=True,
                     details={"reason": type(exc).__name__},
                 )
-                assistant = port.update_message(
-                    assistant.id, content="", status="error", error_code=error.code
+                assistant = self._write_active(
+                    port, turn, content="", status="error", error_code=error.code
                 )
                 yield _sse({
                     "type": "error",
@@ -612,17 +668,31 @@ class ChatService:
                             }
                         )
                         return
+                    cancel = self._register(turn)
                     assistant = port.get_message(turn.assistant_message.id)
-                    if assistant.status == "stopped":
-                        yield _sse(
-                            {
-                                "type": "stopped",
+                    if assistant.status != "pending":
+                        if assistant.status == "stopped":
+                            yield _sse(
+                                {"type": "stopped", "message": assistant.model_dump(mode="json")}
+                            )
+                        elif assistant.status == "error":
+                            error = AIError(
+                                assistant.error_code or "provider_unavailable",
+                                "生成回复失败，请稍后重试",
+                                status_code=503, provider_id=turn.provider.id,
+                                retryable=False,
+                            )
+                            yield _sse({
+                                "type": "error",
+                                "error": error.to_response().model_dump(mode="json")["error"],
                                 "message": assistant.model_dump(mode="json"),
-                            }
-                        )
+                                "retryable": False,
+                            })
                         return
                     context = self._context(port, turn)
-                    assistant = port.update_message(assistant.id, status="streaming")
+                    # Pending -> streaming is a fenced transition, not a blind
+                    # overwrite of a stop committed while setup was running.
+                    assistant = self._write_active(port, turn, status="streaming")
                     yield _sse(
                         {
                             "type": "start",
@@ -631,6 +701,14 @@ class ChatService:
                             "assistant_message": assistant.model_dump(mode="json"),
                         }
                     )
+                    if cancel.is_set():
+                        assistant = self._write_active(
+                            port, turn, content="", status="stopped", error_code=None
+                        )
+                        yield _sse(
+                            {"type": "stopped", "message": assistant.model_dump(mode="json")}
+                        )
+                        return
                     if turn.allowed_tools:
                         yield from self._stream_tool_events(port, turn, assistant, context)
                         return
@@ -638,7 +716,6 @@ class ChatService:
                     total_chars = 0
                     finish_reason = None
                     usage: AIChatUsage | None = None
-                    cancel = self._register(turn)
                     try:
                         with self.providers.call_slot():
                             for delta in turn.adapter.chat_stream(
@@ -656,8 +733,8 @@ class ChatService:
                                             status_code=502,
                                             provider_id=turn.provider.id,
                                         )
-                                    assistant = port.update_message(
-                                        assistant.id, content="".join(content)
+                                    assistant = self._write_active(
+                                        port, turn, content="".join(content)
                                     )
                                     yield _sse(
                                         {
@@ -671,8 +748,9 @@ class ChatService:
                                 if delta.usage:
                                     usage = delta.usage
                         if cancel.is_set():
-                            assistant = port.update_message(
-                                assistant.id, content="".join(content), status="stopped"
+                            assistant = self._write_active(
+                                port, turn, content="".join(content),
+                                status="stopped", error_code=None,
                             )
                             yield _sse(
                                 {
@@ -681,15 +759,13 @@ class ChatService:
                                 }
                             )
                             return
-                        assistant = port.update_message(
-                            assistant.id, content="".join(content), status="complete"
+                        assistant = self._write_active(
+                            port, turn, content="".join(content),
+                            status="complete", error_code=None,
                         )
                         reply = self._reply(
-                            port,
-                            turn,
-                            assistant,
-                            finish_reason=finish_reason,
-                            usage=usage,
+                            port, turn, assistant,
+                            finish_reason=finish_reason, usage=usage,
                         )
                         yield _sse({"type": "done", "reply": reply.model_dump(mode="json")})
                     except NotFoundError:
@@ -698,12 +774,16 @@ class ChatService:
                         # the client has already lost the conversation, so end
                         # the stream quietly instead of surfacing a write error.
                         return
+                    except _LifecycleLost:
+                        # A terminal transition from an error handler also
+                        # goes to the outer boundary for one final SSE event.
+                        raise
                     except AIError as exc:
                         if cancel.is_set():
                             # Stop and error can race. The persisted terminal
                             # state and SSE event must agree with stop winning.
-                            assistant = port.update_message(
-                                assistant.id, status="stopped", error_code=None
+                            assistant = self._write_active(
+                                port, turn, status="stopped", error_code=None
                             )
                             yield _sse(
                                 {
@@ -712,11 +792,9 @@ class ChatService:
                                 }
                             )
                         else:
-                            assistant = port.update_message(
-                                assistant.id,
-                                content="".join(content),
-                                status="error",
-                                error_code=exc.code,
+                            assistant = self._write_active(
+                                port, turn, content="".join(content),
+                                status="error", error_code=exc.code,
                             )
                             yield _sse(
                                 {
@@ -728,16 +806,19 @@ class ChatService:
                             )
                     except GeneratorExit:
                         try:
-                            port.update_message(
-                                assistant.id, content="".join(content), status="stopped", error_code=None
+                            # Disconnect only stops a still-active row. A
+                            # completed/stopped row must never be overwritten.
+                            port.update_message_if_status(
+                                assistant.id, expected_statuses=("pending", "streaming"),
+                                content="".join(content), status="stopped", error_code=None,
                             )
                         except NotFoundError:
                             pass
                         raise
                     except Exception as exc:  # noqa: BLE001
                         if cancel.is_set():
-                            assistant = port.update_message(
-                                assistant.id, status="stopped", error_code=None
+                            assistant = self._write_active(
+                                port, turn, status="stopped", error_code=None
                             )
                             yield _sse(
                                 {
@@ -759,11 +840,9 @@ class ChatService:
                                 retryable=True,
                                 details={"reason": type(exc).__name__},
                             )
-                            assistant = port.update_message(
-                                assistant.id,
-                                content="".join(content),
-                                status="error",
-                                error_code=error.code,
+                            assistant = self._write_active(
+                                port, turn, content="".join(content),
+                                status="error", error_code=error.code,
                             )
                             yield _sse(
                                 {
@@ -773,8 +852,22 @@ class ChatService:
                                     "retryable": True,
                                 }
                             )
-                    finally:
-                        self._unregister(turn)
+            except _LifecycleLost as lost:
+                message = lost.message
+                if message.status == "stopped":
+                    yield _sse({"type": "stopped", "message": message.model_dump(mode="json")})
+                elif message.status == "error":
+                    error = AIError(
+                        message.error_code or "provider_unavailable",
+                        "生成回复失败，请稍后重试",
+                        status_code=503, provider_id=turn.provider.id, retryable=False,
+                    )
+                    yield _sse({
+                        "type": "error",
+                        "error": error.to_response().model_dump(mode="json")["error"],
+                        "message": message.model_dump(mode="json"),
+                        "retryable": False,
+                    })
             except NotFoundError:
                 # Deleted before the stream emitted its first event.
                 return
@@ -782,7 +875,6 @@ class ChatService:
                 self._release(turn)
 
         return events()
-
     def _context(self, port: SqlAlchemyDataPort, turn: _Turn) -> list[AIChatMessage]:
         system_chars = len(turn.system_prompt or "")
         budget = max(2_000, MAX_CONTEXT_CHARS - system_chars)
@@ -880,14 +972,19 @@ class ChatService:
                 self._locks.pop(conversation_id, None)
 
     def _register(self, turn: _Turn) -> threading.Event:
-        event = threading.Event()
+        """Install this turn's one cancellation event before any work starts."""
         with self._active_guard:
-            self._active[turn.assistant_message.id] = (turn.conversation_id, event)
-        return event
+            current = self._active.get(turn.assistant_message.id)
+            if current is not None and current[1] is not turn.cancel:
+                raise RuntimeError("assistant message already has a live turn")
+            self._active[turn.assistant_message.id] = (turn.conversation_id, turn.cancel)
+        return turn.cancel
 
     def _unregister(self, turn: _Turn) -> None:
         with self._active_guard:
-            self._active.pop(turn.assistant_message.id, None)
+            current = self._active.get(turn.assistant_message.id)
+            if current is not None and current[1] is turn.cancel:
+                self._active.pop(turn.assistant_message.id, None)
 
     def _event_for(self, message_id: str) -> threading.Event | None:
         with self._active_guard:
@@ -903,7 +1000,25 @@ class ChatService:
             if turn.released:
                 return
             turn.released = True
+        # Also cleans up an acquired streaming generator that was never iterated.
+        self._unregister(turn)
         self._release_lock(turn.conversation_id, turn.lock)
+
+    def _write_active(self, port: SqlAlchemyDataPort, turn: _Turn, **changes) -> MessageRead:
+        """Write only while this turn still owns a live status (CAS fence).
+
+        A lost race re-reads the committed row so callers can return the actual
+        terminal state. Exceptions raised while handling an earlier error are
+        caught by the caller's outer lifecycle boundary, not by a provider error.
+        """
+        updated = port.update_message_if_status(
+            turn.assistant_message.id,
+            expected_statuses=("pending", "streaming"),
+            **changes,
+        )
+        if updated is None:
+            raise _LifecycleLost(port.get_message(turn.assistant_message.id))
+        return updated
 
     @contextmanager
     def _port_scope(self):
