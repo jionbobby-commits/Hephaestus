@@ -63,6 +63,6 @@ backup.py 对无 attachments 键/None 返回 included=False；v2_attachments 与
 3. 只有源码安全与数据门满足后，再统一版本、重建并核验新候选；目前禁止将 12-21 资产改标签当 V3。每日继续追加门禁结果与真实证据；12-31 仍仅在所有门通过且用户授权发布时发布。
 4. 真实模型与 Android 原生保留未验证；若要五天内收敛，Windows V3.0 候选限定已有本地稳定功能、显式只读 AI 与已验证 Windows 数据/安装链，不把移动/同步/写入治理打包承诺。
 
-## 本轮执行快照（待最终检查后更新）
+## 本轮执行快照（交付后回填）
 
-完整隔离回归：316 passed、1 skipped、2 warnings（300.75s，退出码 0）。实现/验证证据及最终提交、Actions、贡献计数见[2026-12-27 日报](reports/2026-12-27-daily-development-report.md)。
+完整隔离回归：316 passed、1 skipped、2 warnings（300.75s，退出码 0）。主修复 `be2399e9e72e8440814fa8008c79327eb17f8382` 已在本地签名；普通 git push 连接重置后按 Git Data API 核对相同提交/tree/parent/签名并推送。功能分支与 `main` 的 `Tests` 均 success（`52113074854`、`52113275621`），随后以非强制 fast-forward 将 `main` 与该签名提交对齐；本地 `HEAD/main/origin/main` 一致、工作树干净。GitHub viewer `jionbobby-commits` 当日贡献在合入 main 后由 0 实测为 1，restricted=0；平台签名状态 `verified=false / unknown_key` 与本地 `G` 分开记录。**上述是代码合入与 CI，不是发布 V3；发布门仍 BLOCKED。** 日报/状态文档跟随独立 docs-only 提交。完整证据、传输及限制见[2026-12-27 日报](reports/2026-12-27-daily-development-report.md)。

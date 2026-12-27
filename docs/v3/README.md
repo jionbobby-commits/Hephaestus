@@ -5,7 +5,7 @@ V3 的目标是：保留 Windows 上稳定、本地优先的体验，把可验�
 ## 当前状态
 
 - **分支与发布：** 起始 `main` / `b3ef124` 是 V2.0.2-rc.1 预发布候选的基线；2026-12-24 本地全量回归与远端检查通过后，已将 `feat/v3-ai-tools-foundation` 快进合入 `main`（代码主提交 `8bea94a`）。V3 仍是未发布的开发中源码，未重建/替换既有 Windows 包/资产或 Release。
-- **2026-12-27 发布冲刺日：** 修复桌面自定义数据目录下的 API Key 存储跟随默认/继承目录的 P1：`AppPaths.secrets_dir` + `prepare_environment` 固定进程 DB/附件/密钥到同一选中配置；4 项隔离回归 RED 4 failed → GREEN 4 passed，定向 70 passed、1 skipped、2 warnings，实际临时目录无头桌面+DPAPI 重启读回/删除通过，隔离全量 316 passed、1 skipped、2 warnings（300.75s）。同时建立[发布就绪矩阵](release-readiness.md)：除今天修复外，只读审计确认的多项 P1（密钥经畸形 usage traceback 进日志、422 回显、settings 任意键明文落库、笔记旧 revision 并发覆盖、备份缺附件段兼容绕过）尚未修复，**V3.0 发布门 BLOCKED，无新安装包**；真实 Provider/Android 原生仍未验收。详见[今日日报](reports/2026-12-27-daily-development-report.md)。
+- **2026-12-27 发布冲刺日：** 修复桌面自定义数据目录下的 API Key 存储跟随默认/继承目录的 P1：`AppPaths.secrets_dir` + `prepare_environment` 固定进程 DB/附件/密钥到同一选中配置；4 项隔离回归 RED 4 failed → GREEN 4 passed，定向 70 passed、1 skipped、2 warnings，实际临时目录无头桌面+DPAPI 重启读回/删除通过，隔离全量 316 passed、1 skipped、2 warnings（300.75s）；功能分支与 main 的 Tests 均 success，随后非强制 fast-forward 到同一签名提交 `be2399e`。同时建立[发布就绪矩阵](release-readiness.md)：除今天修复外，只读审计确认的多项 P1（密钥经畸形 usage traceback 进日志、422 回显、settings 任意键明文落库、笔记旧 revision 并发覆盖、备份缺附件段兼容绕过）尚未修复，**V3.0 发布门 BLOCKED，无新安装包**；真实 Provider/Android 原生仍未验收。详见[今日日报](reports/2026-12-27-daily-development-report.md)。
 - **2026-12-26 更新：** 审计停止/完成、状态转换/停止、迟到结果与并发请求的会话生命周期，修复持久化状态可被在途 worker 覆盖的问题。`SqlAlchemyDataPort.update_message_if_status` 只对仍为 `pending/streaming` 的 AI 消息条件更新；`ChatService.stop` 与普通/工具、同步/SSE 写入共用该栅栏，重复停止幂等，唯一终态胜者写状态，迟到结果只遵循已持久化终态。新增 15 项生命周期回归（8 项修复前失败），AI 定向 172 passed、1 skipped、2 warnings，隔离全量 313 passed、1 skipped、2 warnings（271.07s）。实际无头 FastAPI/uvicorn + 隔离 SQLite/DPAPI + 本地明确模拟的 Provider 验证工具轮、普通同步、普通 SSE 三组并发停止；它不是真实模型或原生 GUI 验收。权限、UI、schema 与发布物未变，详见[12-26 日报](reports/2026-12-26-daily-development-report.md)。
 - **2026-12-25 更新：** 在已合入的只读工具切片上修复取消/停止竞态：用户停止后，迟到的 Provider 超时、HTTP 失败或意外异常不再把消息改成错误、发出错误事件或透出上游正文。普通/工具与同步/SSE 四路径保留正确终态（普通停止保留既有部分文本；工具停止为空）。新增 8 项确定性回归，AI 定向 157 passed、1 skipped、2 warnings，隔离全量 298 passed、1 skipped、2 warnings；实际无头后端+临时 SQLite+本地模拟端点也对迟到 HTTP 500 复验。此处只更新后端状态一致性，权限/API/UI/schema 未变；真实 Ollama 与 Android 原生仍未验收。提交、推送与贡献快照见[12-25 日报](reports/2026-12-25-daily-development-report.md)。
 - **2026-12-24 更新：** 在 12-23 切片上对照原生格式补全 Ollama 历史工具消息的 `type/function.index`，返回 ID 等处理保持协议差异；定向测试收紧畸形响应。同时将上游 HTTP 错误正文（包括其脱敏摘录）从 API/SSE/持久化错误路径移除，只发白名单状态与安全端点，避免不透明凭据、内部异常或路径外泄。定向工具/聊天/安全回归 114 passed、1 skipped、1 warning；完整回归 290 passed、1 skipped、2 warnings，GitHub Actions 检查成功，实际提交与贡献计数见[12-24 日报](reports/2026-12-24-daily-development-report.md)。真实 Ollama 仍不可用。
@@ -28,6 +28,7 @@ V3 的目标是：保留 Windows 上稳定、本地优先的体验，把可验�
 | [2026-12-24 日报](reports/2026-12-24-daily-development-report.md) | 真实可用 Ollama 检查、Ollama 原生协议加固、上游错误边界、测试与 Git/贡献核验 | 实际执行记录；不宣称完成真实模型验收 |
 | [2026-12-25 日报](reports/2026-12-25-daily-development-report.md) | 停止后迟到失败竞态、最小修复、8 项回归、隔离完整回归与本机无头运行时复验、Git/贡献证据、未决项 | 实际执行记录；无新 UI/权限/发布，仍非真实模型或 Android 验收 |
 | [2026-12-26 日报](reports/2026-12-26-daily-development-report.md) | 生命周期只读审计、持久化状态栅栏、15 项回归、三组无头并发停止验证、Git/贡献证据与未决项 | 实际执行记录；fake transport 与本地模拟 Provider，不是真实模型或 Android 验收 |
+| [2026-12-27 日报](reports/2026-12-27-daily-development-report.md) | 发布冲刺首日只读门禁审计、P1 配置密钥隔离与 DPAPI 实跑、316 项全量、Git/Actions/贡献和未修 P1 | 实际执行；V3.0 发布门仍 BLOCKED，无新包或 Release |
 
 ## 本轮实现概览
 

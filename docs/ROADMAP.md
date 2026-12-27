@@ -2,7 +2,7 @@
 
 ## V3.0 开发中（2026-12-27 更新，未发布）
 
-- 2026-12-27 实施一项 P1 密钥存储隔离修复：桌面自定义数据目录现在拥有并固定自己的 `secrets/`，不受默认 LOCALAPPDATA 或继承的数据/秘密目录环境变量影响；4 项 prepare_environment 回归由 RED 全败到 GREEN 全过，定向 70 passed、1 skipped、2 warnings，真实隔离无头桌面+Windows DPAPI 重启/删除通过，隔离全量 316 passed、1 skipped、2 warnings。发布门审计同时确认多类尚未修复的 P1（密钥日志/422/设置边界、笔记并发 revision、备份附件完整性），V3.0 发布门 **BLOCKED**，无新 EXE/安装包/Release；详见[发布就绪矩阵](v3/release-readiness.md)与[今日日报](v3/reports/2026-12-27-daily-development-report.md)。
+- 2026-12-27 实施一项 P1 密钥存储隔离修复：桌面自定义数据目录现在拥有并固定自己的 `secrets/`，不受默认 LOCALAPPDATA 或继承的数据/秘密目录环境变量影响；4 项 prepare_environment 回归由 RED 全败到 GREEN 全过，定向 70 passed、1 skipped、2 warnings，真实隔离无头桌面+Windows DPAPI 重启/删除通过，隔离全量 316 passed、1 skipped、2 warnings；功能分支与 `main` 的 `Tests` 均通过后，非强制 fast-forward 到同一签名主修复 `be2399e`。发布门审计同时确认多类尚未修复的 P1（密钥日志/422/设置边界、笔记并发 revision、备份附件完整性），V3.0 发布门 **BLOCKED**，无新 EXE/安装包/Release；详见[发布就绪矩阵](v3/release-readiness.md)与[今日日报](v3/reports/2026-12-27-daily-development-report.md)。
 
 - 2026-12-26 加固会话生命周期的并发终态：AI assistant 的在途写入改用 owner 层条件更新栅栏（仅 pending/streaming），停止与完成/错误竞争只允许一个终态胜出，重复停止幂等，迟到成功/失败不复活或覆盖已停止正文。新增 15 项生命周期回归；AI 定向 172 passed、1 skipped、2 warnings，隔离全量 313 passed、1 skipped、2 warnings（271.07s）；实际无头后端与临时 SQLite/本地模拟 Provider 三组并发停止通过。权限、UI/schema、发布物未变；真实 Ollama/Android 原生仍未验收，详见[今日日报](v3/reports/2026-12-26-daily-development-report.md)。
 
