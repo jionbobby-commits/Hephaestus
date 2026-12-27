@@ -128,6 +128,7 @@ macOS、Linux、Android、iOS 的 AI 原生桥接尚未完成，不能把 Window
       backups\hephaestus-*.db.manifest.json  # 清单：路径、大小、SHA256
       backups\hephaestus-*.db.attachments\   # 同一次备份的附件目录
 
+- 2026-12-27 开发分支补充：`--data-dir` 选定配置后，DB、附件与 API Key 存储固定到该配置；密钥文件位于 `<选中配置根>/secrets/ai-secrets.json`（Windows 默认用 DPAPI 密文），不会因继承 LOCALAPPDATA、HEPHAESTUS_DATA_DIR 或 HEPHAESTUS_SECRET_DIR 而读写另一配置。备份仍排除密钥文件与日志。此条是开发分支源码增量，不在已发布 V2 安装包中。
 - 数据库不会写入 EXE 所在目录、PyInstaller 临时目录或只读目录；移动或重装程序不会丢失笔记。
 - Web 模式（uvicorn app.main:app）继续使用原来的 data/hephaestus.db 或 HEPHAESTUS_DATABASE_URL，
   两种模式互不影响。

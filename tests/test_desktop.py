@@ -28,6 +28,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from app.v2.ai.secrets import FileSecretStore, SecretStoreError, default_secret_store
 from desktop import __version__
 from desktop.legacy import LegacyImportError, auto_import_legacy, import_database, is_sqlite_file
 from desktop.main import DesktopBridge, assert_safe_database_location, parse_args, prepare_environment
@@ -165,14 +166,114 @@ def test_prepare_environment_sets_database_env(
     monkeypatch.delenv("HEPHAESTUS_DATABASE_URL", raising=False)
     monkeypatch.delenv("HEPHAESTUS_DESKTOP", raising=False)
     monkeypatch.delenv("HEPHAESTUS_ATTACHMENT_DIR", raising=False)
+    monkeypatch.delenv("HEPHAESTUS_DATA_DIR", raising=False)
+    monkeypatch.delenv("HEPHAESTUS_SECRET_DIR", raising=False)
     monkeypatch.delenv("HEPHAESTUS_AI_TOKEN", raising=False)
     paths = prepare_environment(resolve_paths(tmp_path / "desk"), allow_auto_import=False)
     assert os.environ["HEPHAESTUS_DATABASE_URL"] == paths.database_url
     assert os.environ["HEPHAESTUS_DESKTOP"] == "1"
     assert os.environ["HEPHAESTUS_ATTACHMENT_DIR"] == str(paths.attachments_dir)
+    assert os.environ["HEPHAESTUS_DATA_DIR"] == str(paths.root)
+    assert os.environ["HEPHAESTUS_SECRET_DIR"] == str(paths.root / "secrets")
     assert len(os.environ["HEPHAESTUS_AI_TOKEN"]) >= 32
     assert paths.logs_dir.is_dir()
     assert not paths.db_path.exists()
+
+
+def _use_deterministic_secret_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Exercise file isolation without invoking DPAPI or touching a real key file."""
+
+    def protect(data: bytes) -> bytes:
+        return b"desktop-isolation-test:" + data[::-1]
+
+    def unprotect(data: bytes) -> bytes:
+        prefix = b"desktop-isolation-test:"
+        if not data.startswith(prefix):
+            raise SecretStoreError("not a test ciphertext")
+        return data[len(prefix):][::-1]
+
+    monkeypatch.setattr(FileSecretStore, "_protect", staticmethod(protect))
+    monkeypatch.setattr(FileSecretStore, "_unprotect", staticmethod(unprotect))
+
+
+def test_prepare_environment_isolates_api_key_store_for_explicit_data_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system_root = tmp_path / "simulated-user-localappdata"
+    selected_root = (tmp_path / "isolated-profile").resolve()
+    monkeypatch.setenv("LOCALAPPDATA", str(system_root))
+    monkeypatch.setenv("HEPHAESTUS_SECRET_BACKEND", "file")
+    # Track all keys so prepare_environment's direct os.environ writes are restored.
+    for name in (
+        "HEPHAESTUS_DATA_DIR",
+        "HEPHAESTUS_SECRET_DIR",
+        "HEPHAESTUS_DATABASE_URL",
+        "HEPHAESTUS_ATTACHMENT_DIR",
+        "HEPHAESTUS_DESKTOP",
+        "HEPHAESTUS_AI_TOKEN",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    _use_deterministic_secret_file(monkeypatch)
+
+    paths = prepare_environment(resolve_paths(selected_root), allow_auto_import=False)
+    expected = selected_root / "secrets" / "ai-secrets.json"
+    store = default_secret_store()
+
+    assert isinstance(store, FileSecretStore)
+    assert store.path == expected
+    store.set("provider-fixture", "fake-isolated-key-not-a-real-credential")
+    assert expected.is_file()
+    assert FileSecretStore(expected).get("provider-fixture") == "fake-isolated-key-not-a-real-credential"
+    assert not (system_root / "Hephaestus" / "secrets" / "ai-secrets.json").exists()
+
+
+def test_prepare_environment_pins_credentials_to_cli_profile_over_inherited_overrides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    selected_root = (tmp_path / "explicit-cli-profile").resolve()
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "simulated-user-localappdata"))
+    monkeypatch.setenv("HEPHAESTUS_SECRET_BACKEND", "file")
+    monkeypatch.setenv("HEPHAESTUS_DATA_DIR", str(tmp_path / "inherited-data"))
+    monkeypatch.setenv("HEPHAESTUS_SECRET_DIR", str(tmp_path / "inherited-secrets"))
+    monkeypatch.delenv("HEPHAESTUS_DATABASE_URL", raising=False)
+    _use_deterministic_secret_file(monkeypatch)
+
+    prepare_environment(resolve_paths(selected_root), allow_auto_import=False)
+    store = default_secret_store()
+
+    assert isinstance(store, FileSecretStore)
+    assert store.path == selected_root / "secrets" / "ai-secrets.json"
+    assert os.environ["HEPHAESTUS_DATA_DIR"] == str(selected_root)
+    assert os.environ["HEPHAESTUS_SECRET_DIR"] == str(selected_root / "secrets")
+    assert store.path != tmp_path / "inherited-secrets" / "ai-secrets.json"
+
+
+def test_prepare_environment_keeps_default_profile_and_secret_store_together(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system_root = tmp_path / "simulated-user-localappdata"
+    monkeypatch.setenv("LOCALAPPDATA", str(system_root))
+    monkeypatch.setenv("HEPHAESTUS_SECRET_BACKEND", "file")
+    for name in (
+        "HEPHAESTUS_DATA_DIR",
+        "HEPHAESTUS_SECRET_DIR",
+        "HEPHAESTUS_DATABASE_URL",
+        "HEPHAESTUS_ATTACHMENT_DIR",
+        "HEPHAESTUS_DESKTOP",
+        "HEPHAESTUS_AI_TOKEN",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    _use_deterministic_secret_file(monkeypatch)
+
+    paths = prepare_environment(resolve_paths(None), allow_auto_import=False)
+    expected = system_root / "Hephaestus" / "secrets" / "ai-secrets.json"
+    store = default_secret_store()
+
+    assert paths.root == (system_root / "Hephaestus").resolve()
+    assert isinstance(store, FileSecretStore)
+    assert store.path == expected
+    assert os.environ["HEPHAESTUS_SECRET_DIR"] == str(paths.root / "secrets")
+    assert os.environ["HEPHAESTUS_DATA_DIR"] == str(paths.root)
 
 
 def test_frozen_temp_directory_rejected(

@@ -7,6 +7,7 @@
 - config/         本地配置
 - backups/        数据库与附件的备份
 - attachments/    附件文件（与数据库记录分离）
+- secrets/        当前数据配置的 API Key 密文（仅本机当前用户可解密）
 
 Web 开发模式仍然使用 app.database 的默认配置（data/hephaestus.db），
 两者互不影响。
@@ -60,6 +61,10 @@ class AppPaths:
     @property
     def attachments_dir(self) -> Path:
         return self.root / "attachments"
+
+    @property
+    def secrets_dir(self) -> Path:
+        return self.root / "secrets"
 
     @property
     def log_file(self) -> Path:

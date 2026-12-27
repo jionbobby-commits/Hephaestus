@@ -1,6 +1,11 @@
 # 更新记录
 
-## V3.0 开发中（未发布，2026-12-26 更新）
+## V3.0 开发中（未发布，2026-12-27 更新）
+
+### 2026-12-27：自定义配置的密钥隔离与发布门审计（开发中，未发布）
+
+- 修复桌面 `--data-dir` 只迁移 DB/附件但 API Key 仍默认读写 LOCALAPPDATA 或继承的 `HEPHAESTUS_SECRET_DIR/HEPHAESTUS_DATA_DIR` 的 P1 配置隔离问题。`AppPaths.secrets_dir` 指向选中配置根的 `secrets/`；`prepare_environment` 固定该进程的 DATA_DIR/SECRET_DIR，不改 Web 模式或默认根的数据位置。`tests/test_desktop.py` 新增/强化 4 项 prepare_environment 回归，修复前 4 failed，修复后 4 passed；desktop/AI/安全定向 70 passed、1 skipped、2 warnings；实际隔离临时目录无头桌面 + Windows DPAPI 验证重启 has_key 保留、删除后密文记录清空、诱饵目录不创建/不改、密文与响应/证据不含虚构明文，退出码 0。隔离全量 316 passed、1 skipped、2 warnings（300.75s）。
+- 发布门审计新增 `docs/v3/release-readiness.md`，严格区分已执行证据与未验证；确认但今日未修的 P1 包括：异常 usage 触发的普通/流式服务端日志 traceback 可含合成凭据、FastAPI 422 对非常规形状/未知键反射、`/api/v2/settings` 允许任意键并把合成秘密明文写 SQLite、`update_note` 先读后提交使两个旧 revision 并发都成功、缺 attachments manifest 段的备份仍可校验并恢复出 dangling 附件引用。V3.0 **发布门 BLOCKED**；无正式版本/CI 资产改动，未发布。证据和下一步见[今日日报](docs/v3/reports/2026-12-27-daily-development-report.md)。
 
 ### 2026-12-26：会话生命周期并发栅栏（开发中，未发布）
 

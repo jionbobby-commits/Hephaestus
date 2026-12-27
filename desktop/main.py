@@ -223,6 +223,10 @@ def prepare_environment(
     assert_readable_database(paths.db_path)
     os.environ["HEPHAESTUS_DATABASE_URL"] = paths.database_url
     os.environ["HEPHAESTUS_ATTACHMENT_DIR"] = str(paths.attachments_dir)
+    # 显式选定的数据目录也必须拥有自己的 API Key 存储。只切换数据库/附件，
+    # 会让 --data-dir 配置的 Provider 读写默认用户目录（或继承的覆盖路径）。
+    os.environ["HEPHAESTUS_DATA_DIR"] = str(paths.root)
+    os.environ["HEPHAESTUS_SECRET_DIR"] = str(paths.secrets_dir)
     os.environ["HEPHAESTUS_DESKTOP"] = "1"
     ensure_capability_token()
     if import_db is not None:

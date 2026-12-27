@@ -21,6 +21,8 @@ V2.0.0 安装包大小为 22,645,118 字节，SHA256 为 `D8CB302E652EB40915FD96
 
 2026-12-21 重建的 V2.0.2-rc.1 修复候选更新了已有 GitHub Pre-release 的安装包、便携版、单文件版和校验文件；准确大小与 SHA256 以 [SHA256SUMS.txt](https://github.com/jionbobby-commits/Hephaestus/releases/download/v2.0.2-rc.1/SHA256SUMS.txt) 和[候选发布说明](docs/release-notes-2.0.2.md)为准。该版本仍是预发布候选，不是稳定版；公开稳定下载仍为 V2.0.0。
 
+> **2026-12-27 发布冲刺审计与密钥隔离：** 自定义 `--data-dir` 现在固定自己的 `secrets/` 与 DPAPI 密钥，不跟随继承的默认/诱饵目录；4 项修复前失败的隔离回归通过，实际无头桌面+隔离 SQLite/DPAPI 的重启读回和删除清除通过；隔离全量 316 passed、1 skipped、2 warnings。发布审计另确认了异常 usage 日志、422 反射、settings 任意键明文落库、笔记乐观并发、旧备份缺附件段兼容等未修 P1，**V3.0 发布门仍 BLOCKED**，未发布/未建新包；见[发布就绪追踪](docs/v3/release-readiness.md)与[今日日报](docs/v3/reports/2026-12-27-daily-development-report.md)。
+>
 > **V3.0 开发中，尚未发布。** 2026-12-24 经回归后已快进合入 `main` 的源码包含受控只读工具调用：用户可在下一轮聊天中显式勾选 `search_notes`、`get_note`、`list_tags` 的子集，默认不授权、不暴露工具，工具不写笔记且不返回附件内容。当前仅验证协议适配器、确定性 fake transport 与本机模拟端点，真实 Ollama/付费模型与 Android 原生构建仍未验收；没有 AI 写入/批准/审计/撤销、移动原生客户端或同步。详见 [V3.0 开发基线](docs/v3/README.md)与[本轮报告](docs/v3/reports/2026-12-23-ai-tool-calling-android-validation.md)；稳定下载与既有资产不变。
 >
 > **2026-12-24 验证加固：** 按 Ollama 原生工具消息的 `type/function.index` 格式回传历史调用，并对齐畸形工具响应；上游 HTTP 错误正文不再通过响应、错误详情或会话消息外泄，仅保留状态与安全端点。本机仍无真实 Ollama 模型可测；详见[今日报告](docs/v3/reports/2026-12-24-daily-development-report.md)。

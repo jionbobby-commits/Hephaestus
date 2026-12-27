@@ -1,5 +1,7 @@
 # V3 实施计划、依赖与验收门（2026-12-22）
 
+> **2026-12-27 更新：** 今日只实施 P1 自定义配置密钥根隔离修复：4 项回归 RED→GREEN、定向 70 passed、1 skipped、2 warnings，真实隔离无头桌面+DPAPI 重启/删除通过，隔离全量 316 passed、1 skipped、2 warnings。发布门审计确认其他 P1（异常 usage 日志、422 回显、settings 任意键落库、笔记 revision 并发、备份缺附件段校验绕过）仍未修，发布 **BLOCKED**、无新包。当前状态和证据等级以[发布就绪矩阵](release-readiness.md)与[今日日报](reports/2026-12-27-daily-development-report.md)为准；以下保留原计划及历史更新。
+
 > **2026-12-23 更新：** V3-11 首个受控只读工具切片已实现并验证 FakeTransport、本机确定性模拟端点与实际桌面 UI；真实 Ollama/远程 Provider 未实测。Android 仅在临时目录生成 Capacitor 壳骨架，本机缺 JDK/Android SDK/设备，未产出 APK、未验证原生 SQLite/Keystore。以下未勾选条目是待办，不是发布日期承诺。证据与限制见[本轮报告](reports/2026-12-23-ai-tool-calling-android-validation.md)。
 
 > **2026-12-24 更新：** P1 继续补强而非宣称已达真实模型验收门：Ollama 原生历史工具消息的 `type/function.index` 已对齐并测试；上游错误正文改为完全不在错误/SSE/消息中透传，仅状态/安全端点。新增参数化畸形响应与错误边界回归。本机仍无真实 Ollama 模型；Android 原生验证仍被 JDK/SDK/设备条件阻塞。验证后主提交 `8bea94a` 已推送并快进合入 `main`，仍为未发布功能；完整结果与待办见[今日日报](reports/2026-12-24-daily-development-report.md)。
