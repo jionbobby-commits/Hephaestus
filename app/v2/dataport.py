@@ -35,6 +35,7 @@ from app.v2.contracts import (
     TagCreate,
     TagRead,
     TagUpdate,
+    contains_setting_secret,
     epoch_ms_to_iso,
     html_to_text,
     note_to_public,
@@ -346,13 +347,23 @@ class SqlAlchemyDataPort:
         values: dict[str, Any] = {}
         for row in self.session.scalars(select(AppSettingV2)).all():
             try:
-                values[row.key] = json.loads(row.value_json)
+                value = json.loads(row.value_json)
             except json.JSONDecodeError:
                 continue
+            # Never echo plaintext credentials left by older dev builds. Keep
+            # them untouched for later approved remediation; hide the whole
+            # contaminated value rather than partially returning a structure.
+            if contains_setting_secret(value, row.key):
+                continue
+            values[row.key] = value
         return AppSettings.model_validate(values)
 
     def update_settings(self, payload: AppSettingsPatch) -> AppSettings:
         changes = payload.model_dump(exclude_unset=True)
+        # Boundary already rejects these via AppSettingsPatch; keep a defensive
+        # persistence check so future internal callers cannot bypass it.
+        if any(contains_setting_secret(value, key) for key, value in changes.items()):
+            raise ValueError("普通设置不能保存凭据")
         now = utc_now_iso()
         for key, value in changes.items():
             row = self.session.get(AppSettingV2, key)

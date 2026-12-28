@@ -380,6 +380,7 @@ class ChatService:
         if turn.allowed_tools:
             return self._run_tools_sync(port, turn, context)
         cancel = self._register(turn)
+        detached_error: AIError | None = None
         try:
             assistant = self._write_active(port, turn, status="streaming")
             if cancel.is_set():
@@ -434,10 +435,11 @@ class ChatService:
             if cancel.is_set():
                 assistant = self._write_active(port, turn, status="stopped", error_code=None)
                 return self._reply(port, turn, assistant)
-            logger.exception(
-                "AI chat failed conversation=%s message=%s",
+            logger.warning(
+                "AI chat failed conversation=%s message=%s reason=%s",
                 turn.conversation_id,
                 turn.assistant_message.id,
+                type(exc).__name__,
             )
             error = AIError(
                 "provider_unavailable",
@@ -450,11 +452,14 @@ class ChatService:
             self._write_active(
                 port, turn, content="".join(content), status="error", error_code=error.code
             )
-            raise error from exc
+            detached_error = error
+        if detached_error is not None:
+            raise detached_error
 
     def _run_tools_sync(self, port: SqlAlchemyDataPort, turn: _Turn, context) -> ChatReply:
         """Bounded sync tool loop. The assistant row only receives the final answer."""
         cancel = self._register(turn)
+        detached_error: AIError | None = None
         try:
             assistant = self._write_active(port, turn, status="streaming")
             if cancel.is_set():
@@ -513,9 +518,11 @@ class ChatService:
             self._write_active(
                 port, turn, content="", status="error", error_code=error.code
             )
-            raise error from exc
+            detached_error = error
         finally:
             self._unregister(turn)
+        if detached_error is not None:
+            raise detached_error
     def _collect_tool_result(self, port, turn: _Turn, context, cancel) -> ToolLoopResult:
         for event in run_tool_loop(
             adapter=turn.adapter,
@@ -827,10 +834,11 @@ class ChatService:
                                 }
                             )
                         else:
-                            logger.exception(
-                                "AI chat stream failed conversation=%s message=%s",
+                            logger.warning(
+                                "AI chat stream failed conversation=%s message=%s reason=%s",
                                 turn.conversation_id,
                                 turn.assistant_message.id,
+                                type(exc).__name__,
                             )
                             error = AIError(
                                 "provider_unavailable",

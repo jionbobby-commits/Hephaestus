@@ -42,6 +42,55 @@ def _contains_persona_secret(value: str) -> bool:
     )
 
 
+# Ordinary settings are not a credential store. These are normalized key
+# *names*, including nested forward-compatible settings, never secret values.
+_SENSITIVE_SETTING_NAMES = frozenset({
+    "apikey", "apisecret", "apisecretkey", "apikeyid", "clientsecret", "secret",
+    "secrets", "secretkey", "privatekey", "keyref", "password", "passwd",
+    "authorization", "authorizationheader", "authtoken", "accesstoken",
+    "refreshtoken", "idtoken", "apitoken", "sessiontoken", "bearertoken",
+    "authheader", "accesskey", "accesskeyid", "secretaccesskey", "credential",
+    "credentials", "cookie", "cookies", "apitoken", "token",
+})
+_SENSITIVE_SETTING_SUFFIXES = (
+    "apikey", "apisecret", "clientsecret", "secretkey", "privatekey", "keyref",
+    "password", "passwd", "accesstoken", "refreshtoken", "authtoken", "idtoken",
+    "apitoken", "sessiontoken", "bearertoken", "authheader", "authorizationheader",
+    "accesskey", "accesskeyid", "secretaccesskey", "credential", "credentials",
+    "cookie", "cookies", "secret",
+)
+
+
+def _normalize_setting_name(value: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", value.casefold())
+
+
+def is_sensitive_setting_key(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    compact = _normalize_setting_name(value)
+    return compact in _SENSITIVE_SETTING_NAMES or compact.endswith(_SENSITIVE_SETTING_SUFFIXES)
+
+
+def contains_setting_secret(value: object, key: str | None = None) -> bool:
+    """Detect credential names/shapes anywhere in an ordinary settings value."""
+    if key is not None and is_sensitive_setting_key(key):
+        return True
+    if isinstance(value, str):
+        return _contains_persona_secret(value)
+    if isinstance(value, dict):
+        return any(contains_setting_secret(item, str(item_key)) for item_key, item in value.items())
+    if isinstance(value, (list, tuple)):
+        return any(contains_setting_secret(item) for item in value)
+    return False
+
+
+def _reject_ordinary_settings_secrets(value: Any) -> Any:
+    if isinstance(value, dict) and contains_setting_secret(value):
+        raise ValueError("普通设置不保存 API Key、访问令牌、密码或其他凭据；请使用专用的 Provider 密钥管理")
+    return value
+
+
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
@@ -194,6 +243,11 @@ class AppSettings(BaseModel):
     default_model: str | None = Field(default=None, max_length=200)
     assistant_custom_prompt: str | None = Field(default=None, max_length=4_000)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _no_credentials(cls, value: Any) -> Any:
+        return _reject_ordinary_settings_secrets(value)
+
     @field_validator("assistant_name")
     @classmethod
     def _persona_name(cls, value: str) -> str:
@@ -228,6 +282,11 @@ class AppSettingsPatch(BaseModel):
     response_length: Literal["short", "medium", "long"] | None = None
     default_model: str | None = Field(default=None, max_length=200)
     assistant_custom_prompt: str | None = Field(default=None, max_length=4_000)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_credentials(cls, value: Any) -> Any:
+        return _reject_ordinary_settings_secrets(value)
 
     @field_validator("assistant_name")
     @classmethod

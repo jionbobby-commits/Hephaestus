@@ -1,68 +1,53 @@
 """Sanitise request-validation errors before they leave the API.
 
-FastAPI/Pydantic include the offending input value in 422 responses. For a
-model-level validator that input can be the whole request body, including an
-API key. The AI config endpoints therefore install this handler and replace
-known secret fields with a marker; locations and messages are preserved so
-normal validation diagnostics still work.
+FastAPI/Pydantic diagnostics can include the rejected input, a validator
+context exception, or an upstream URL. None of those are needed by callers.
+The public validation contract is deliberately an allow-list: only a bounded
+location and static error type/message leave this boundary.
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-_SECRET_FIELDS = {
-    "api_key",
-    "apikey",
-    "api_secret",
-    "client_secret",
-    "secret",
-    "secret_key",
-    "private_key",
-    "key_ref",
-    "password",
-    "authorization",
-    "access_token",
-    "refresh_token",
-    "token",
-}
-_REDACTED = "[REDACTED]"
+_SAFE_LOCATION_PART = re.compile(r"[A-Za-z_][A-Za-z0-9_-]{0,63}\Z")
+_SECRET_LOCATION_VALUE = re.compile(
+    r"sk-[A-Za-z0-9_-]{8,}|Bearer\s+[A-Za-z0-9._~+/-]{8,}|X-Hephaestus-Capability|PRIVATE KEY",
+    re.IGNORECASE,
+)
 
 
-def _field_name(value: Any) -> str:
-    return str(value).strip().lower().replace("-", "_")
-
-
-def _is_secret_field(value: Any) -> bool:
-    return _field_name(value) in _SECRET_FIELDS
-
-
-def _sanitize(value: Any, field: Any = None) -> Any:
-    if field is not None and _is_secret_field(field):
-        return _REDACTED
-    if isinstance(value, dict):
-        return {key: _sanitize(item, key) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_sanitize(item) for item in value]
-    return value
+def _safe_location(location: Any) -> list[str | int]:
+    if not isinstance(location, (list, tuple)):
+        return ["<input>"]
+    safe: list[str | int] = []
+    for part in location:
+        if type(part) is int:
+            safe.append(part)
+        elif isinstance(part, str) and _SAFE_LOCATION_PART.fullmatch(part) and not _SECRET_LOCATION_VALUE.search(part):
+            safe.append(part)
+        else:
+            safe.append("<redacted>")
+    return safe
 
 
 def sanitize_validation_errors(errors: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return only location/type/message; never propagate input, ctx or urls."""
     sanitized: list[dict[str, Any]] = []
     for error in errors:
-        item = dict(error)
-        location = item.get("loc") or ()
-        if any(_is_secret_field(part) for part in location):
-            if "input" in item:
-                item["input"] = _REDACTED
-        elif "input" in item:
-            item["input"] = _sanitize(item["input"])
-        if "ctx" in item:
-            item["ctx"] = _sanitize(item["ctx"])
-        sanitized.append(item)
+        if not isinstance(error, dict):
+            continue
+        kind = error.get("type")
+        message = error.get("msg")
+        sanitized.append({
+            "loc": _safe_location(error.get("loc")),
+            "type": kind if isinstance(kind, str) else "validation_error",
+            "msg": message if isinstance(message, str) else "请求参数无效",
+        })
     return sanitized
 
 

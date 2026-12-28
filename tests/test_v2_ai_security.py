@@ -461,9 +461,10 @@ def test_validation_errors_do_not_echo_api_key(ai_client):
 
     assert response.status_code == 422
     assert secret not in response.text
-    encoded = json.dumps(response.json(), ensure_ascii=False)
-    assert "[REDACTED]" in encoded
-    assert "api_key" in encoded
+    details = response.json()["error"]["details"]["errors"]
+    assert len(details) == 1 and set(details[0]) == {"loc", "type", "msg"}
+    assert details[0]["loc"] == ["body"] and details[0]["type"] == "value_error"
+    assert "api_key" in details[0]["msg"]
 
 
 def test_client_supplied_key_ref_cannot_bind_arbitrary_secret(ai_client):

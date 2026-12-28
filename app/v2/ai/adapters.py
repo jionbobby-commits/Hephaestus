@@ -87,17 +87,69 @@ def _reject_json_constant(value: str):
     raise ValueError(f"non-finite JSON constant: {value}")
 
 
+_SAFE_FINISH_REASONS = frozenset({
+    "stop", "length", "tool_calls", "content_filter", "function_call", "end_turn",
+    "max_tokens", "stop_sequence", "pause_turn", "refusal",
+})
+
+
+def _safe_finish_reason(value: Any) -> str | None:
+    return value if type(value) is str and value in _SAFE_FINISH_REASONS else None
+
+
+def _malformed_usage(provider: ResolvedProvider) -> AIError:
+    return AIError(
+        "invalid_provider_response", "模型服务返回的用量信息格式不正确",
+        status_code=502, provider_id=provider.id,
+    )
+
+
+def _safe_token_count(value: Any, provider: ResolvedProvider) -> int | None:
+    if value is None:
+        return None
+    if type(value) is not int or value < 0:
+        raise _malformed_usage(provider)
+    return value
+
+
+def _openai_usage(provider: ResolvedProvider, raw: Any) -> AIChatUsage | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise _malformed_usage(provider)
+    return AIChatUsage(
+        prompt_tokens=_safe_token_count(raw.get("prompt_tokens"), provider),
+        completion_tokens=_safe_token_count(raw.get("completion_tokens"), provider),
+        total_tokens=_safe_token_count(raw.get("total_tokens"), provider),
+    )
+
+
+def _ollama_usage(provider: ResolvedProvider, data: dict[str, Any]) -> AIChatUsage | None:
+    prompt_tokens = _safe_token_count(data.get("prompt_eval_count"), provider)
+    completion_tokens = _safe_token_count(data.get("eval_count"), provider)
+    if prompt_tokens is None and completion_tokens is None:
+        return None
+    total = (prompt_tokens + completion_tokens
+             if prompt_tokens is not None and completion_tokens is not None else None)
+    return AIChatUsage(
+        prompt_tokens=prompt_tokens, completion_tokens=completion_tokens, total_tokens=total,
+    )
+
+
 def _tool_arguments_object(raw: Any, *, provider: ResolvedProvider) -> dict[str, Any]:
     if isinstance(raw, str):
+        valid = True
         try:
             raw = json.loads(raw, parse_constant=_reject_json_constant)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError):
+            valid = False
+        if not valid:
             raise AIError(
                 "invalid_tool_call",
                 "模型返回的工具参数不是有效的 JSON 对象",
                 status_code=502,
                 provider_id=provider.id,
-            ) from exc
+            )
     if not isinstance(raw, dict):
         raise AIError(
             "invalid_tool_call",
@@ -106,15 +158,18 @@ def _tool_arguments_object(raw: Any, *, provider: ResolvedProvider) -> dict[str,
             provider_id=provider.id,
         )
     # Reject values that cannot be represented as strict JSON (e.g. NaN).
+    serializable = True
     try:
         json.dumps(raw, allow_nan=False)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError):
+        serializable = False
+    if not serializable:
         raise AIError(
             "invalid_tool_call",
             "模型返回的工具参数包含无效数值",
             status_code=502,
             provider_id=provider.id,
-        ) from exc
+        )
     return raw
 
 
@@ -133,6 +188,7 @@ class _AdapterBase:
         headers: dict[str, str],
         payload: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        error: AIError | None = None
         try:
             response = self.transport.request(
                 method,
@@ -144,41 +200,43 @@ class _AdapterBase:
                 resolved_ips=provider.resolved_ips or None,
             )
         except TransportTimeout as exc:
-            raise AIError(
+            error = AIError(
                 "timeout",
                 f"{provider.label} 请求超时（{provider.params.timeout_seconds:g} 秒）",
                 status_code=504,
                 provider_id=provider.id,
                 retryable=True,
                 details={"reason": type(exc).__name__},
-            ) from exc
+            )
         except ResponseTooLarge as exc:
-            raise AIError(
+            error = AIError(
                 "response_too_large",
                 "模型服务返回内容过大，已中止",
                 status_code=502,
                 provider_id=provider.id,
                 details={"limit_bytes": self.max_bytes},
-            ) from exc
+            )
         except TransportConnectionError as exc:
             hint = "请确认 Ollama 已启动" if provider.kind == "ollama" else "请检查网络和 Base URL"
-            raise AIError(
+            error = AIError(
                 "provider_unavailable",
                 f"无法连接 {provider.label}：{hint}",
                 status_code=503,
                 provider_id=provider.id,
                 retryable=True,
                 details={"reason": type(exc).__name__},
-            ) from exc
+            )
         except OSError as exc:
-            raise AIError(
+            error = AIError(
                 "provider_unavailable",
                 f"无法连接 {provider.label}",
                 status_code=503,
                 provider_id=provider.id,
                 retryable=True,
                 details={"reason": type(exc).__name__},
-            ) from exc
+            )
+        if error is not None:
+            raise error
         if not 200 <= response.status < 300:
             raise self._http_error(provider, response, url)
         return self._decode(provider, response)
@@ -192,6 +250,7 @@ class _AdapterBase:
         headers: dict[str, str],
         payload: dict[str, Any],
     ) -> HttpResponseStream:
+        error: AIError | None = None
         try:
             response = self.transport.stream(
                 method,
@@ -202,12 +261,10 @@ class _AdapterBase:
                 max_bytes=self.max_bytes,
                 resolved_ips=provider.resolved_ips or None,
             )
-        except TransportTimeout as exc:
-            raise self._transport_error(provider, exc) from exc
-        except ResponseTooLarge as exc:
-            raise self._transport_error(provider, exc) from exc
-        except (TransportConnectionError, OSError) as exc:
-            raise self._transport_error(provider, exc) from exc
+        except (TransportTimeout, ResponseTooLarge, TransportConnectionError, OSError) as exc:
+            error = self._transport_error(provider, exc)
+        if error is not None:
+            raise error
         if not 200 <= response.status < 300:
             try:
                 body = b"".join(response.lines)
@@ -250,23 +307,26 @@ class _AdapterBase:
         )
 
     def _iter_stream(self, provider: ResolvedProvider, response: HttpResponseStream):
+        error: AIError | None = None
         try:
             for line in response:
                 yield line
-        except TransportTimeout as exc:
-            raise self._transport_error(provider, exc) from exc
-        except ResponseTooLarge as exc:
-            raise self._transport_error(provider, exc) from exc
-        except (TransportConnectionError, OSError) as exc:
-            raise self._transport_error(provider, exc) from exc
+        except (TransportTimeout, ResponseTooLarge, TransportConnectionError, OSError) as exc:
+            error = self._transport_error(provider, exc)
         finally:
             response.close()
+        if error is not None:
+            raise error
 
     def _decode(self, provider: ResolvedProvider, response: HttpResponse) -> dict[str, Any]:
         raw = response.body.decode("utf-8", errors="replace")
+        valid = True
         try:
             data = json.loads(raw) if raw.strip() else {}
-        except ValueError as exc:
+        except ValueError:
+            valid = False
+            data = None
+        if not valid:
             raise AIError(
                 "invalid_provider_response",
                 f"{provider.label} 返回了无法解析的响应",
@@ -275,7 +335,7 @@ class _AdapterBase:
                 # Upstream bodies are untrusted transport diagnostics.  Even a
                 # redacted excerpt can retain opaque credentials or local paths.
                 details={"status": response.status},
-            ) from exc
+            )
         if not isinstance(data, dict):
             raise AIError(
                 "invalid_provider_response",
@@ -388,12 +448,13 @@ class OpenAICompatibleAdapter(_AdapterBase):
         for item in items:
             if not isinstance(item, dict):
                 continue
-            model_id = str(item.get("id") or "").strip()
-            if not model_id:
+            raw_id = item.get("id")
+            if not isinstance(raw_id, str) or not raw_id.strip():
                 continue
+            model_id = raw_id.strip()
             details: dict[str, str] = {}
-            if item.get("owned_by"):
-                details["owned_by"] = str(item["owned_by"])
+            if isinstance(item.get("owned_by"), str) and item["owned_by"]:
+                details["owned_by"] = item["owned_by"]
             models.append(AIModelInfo(id=model_id, name=model_id, details=details))
         return models
 
@@ -422,18 +483,15 @@ class OpenAICompatibleAdapter(_AdapterBase):
         message = choices[0].get("message")
         content = message.get("content") if isinstance(message, dict) else None
         if isinstance(content, list):
-            content = "".join(str(part.get("text", "")) for part in content if isinstance(part, dict))
+            content = "".join(
+                part["text"] for part in content
+                if isinstance(part, dict) and isinstance(part.get("text"), str)
+            )
         if not isinstance(content, str) or not content.strip():
             raise AIError("invalid_provider_response", "模型返回了空内容", status_code=502, provider_id=provider.id)
         usage_data = data.get("usage")
-        usage = None
-        if isinstance(usage_data, dict):
-            usage = AIChatUsage(
-                prompt_tokens=usage_data.get("prompt_tokens"),
-                completion_tokens=usage_data.get("completion_tokens"),
-                total_tokens=usage_data.get("total_tokens"),
-            )
-        return ChatOutcome(content=content, finish_reason=choices[0].get("finish_reason"), usage=usage)
+        usage = _openai_usage(provider, usage_data)
+        return ChatOutcome(content=content, finish_reason=_safe_finish_reason(choices[0].get("finish_reason")), usage=usage)
 
     def _tool_messages(
         self, messages: list[ProviderMessage], system_prompt: str | None
@@ -501,7 +559,10 @@ class OpenAICompatibleAdapter(_AdapterBase):
             raise AIError("invalid_provider_response", "模型响应缺少 message", status_code=502, provider_id=provider.id)
         content = message.get("content")
         if isinstance(content, list):
-            content = "".join(str(part.get("text", "")) for part in content if isinstance(part, dict))
+            content = "".join(
+                part["text"] for part in content
+                if isinstance(part, dict) and isinstance(part.get("text"), str)
+            )
         if content is None:
             content = ""
         if not isinstance(content, str):
@@ -536,16 +597,10 @@ class OpenAICompatibleAdapter(_AdapterBase):
         if not calls and not content.strip():
             raise AIError("invalid_provider_response", "模型返回了空内容", status_code=502, provider_id=provider.id)
         usage_data = data.get("usage")
-        usage = None
-        if isinstance(usage_data, dict):
-            usage = AIChatUsage(
-                prompt_tokens=usage_data.get("prompt_tokens"),
-                completion_tokens=usage_data.get("completion_tokens"),
-                total_tokens=usage_data.get("total_tokens"),
-            )
+        usage = _openai_usage(provider, usage_data)
         return ToolChatOutcome(
             content=content, tool_calls=tuple(calls),
-            finish_reason=choices[0].get("finish_reason"), usage=usage,
+            finish_reason=_safe_finish_reason(choices[0].get("finish_reason")), usage=usage,
         )
 
     def chat_stream(
@@ -591,12 +646,8 @@ class OpenAICompatibleAdapter(_AdapterBase):
                 if not isinstance(event, dict):
                     continue
                 raw_usage = event.get("usage")
-                if isinstance(raw_usage, dict):
-                    usage = AIChatUsage(
-                        prompt_tokens=raw_usage.get("prompt_tokens"),
-                        completion_tokens=raw_usage.get("completion_tokens"),
-                        total_tokens=raw_usage.get("total_tokens"),
-                    )
+                if raw_usage is not None:
+                    usage = _openai_usage(provider, raw_usage)
                 choices = event.get("choices")
                 if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
                     continue
@@ -604,12 +655,16 @@ class OpenAICompatibleAdapter(_AdapterBase):
                 delta = choice.get("delta")
                 text = delta.get("content") if isinstance(delta, dict) else None
                 if isinstance(text, list):
-                    text = "".join(str(part.get("text", "")) for part in text if isinstance(part, dict))
+                    text = "".join(
+                        part["text"] for part in text
+                        if isinstance(part, dict) and isinstance(part.get("text"), str)
+                    )
                 if isinstance(text, str) and text:
                     received = True
                     yield StreamDelta(text=text)
-                if choice.get("finish_reason"):
-                    finish_reason = str(choice["finish_reason"])
+                normalized_finish = _safe_finish_reason(choice.get("finish_reason"))
+                if normalized_finish is not None:
+                    finish_reason = normalized_finish
         finally:
             response.close()
         if not received:
@@ -639,20 +694,22 @@ class OllamaAdapter(_AdapterBase):
         for item in items:
             if not isinstance(item, dict):
                 continue
-            name = str(item.get("name") or item.get("model") or "").strip()
-            if not name:
+            raw_name = item.get("name") or item.get("model")
+            if not isinstance(raw_name, str) or not raw_name.strip():
                 continue
+            name = raw_name.strip()
             size = item.get("size")
             details: dict[str, str] = {}
             for key in ("family", "parameter_size", "quantization_level"):
-                if item.get(key):
-                    details[key] = str(item[key])
+                if isinstance(item.get(key), str) and item[key]:
+                    details[key] = item[key]
+            modified_at = item.get("modified_at")
             models.append(
                 AIModelInfo(
                     id=name,
                     name=name,
-                    size_bytes=int(size) if isinstance(size, int) and size >= 0 else None,
-                    modified_at=str(item["modified_at"]) if item.get("modified_at") else None,
+                    size_bytes=size if type(size) is int and size >= 0 else None,
+                    modified_at=modified_at if isinstance(modified_at, str) and modified_at else None,
                     details=details,
                 )
             )
@@ -692,17 +749,8 @@ class OllamaAdapter(_AdapterBase):
         content = message.get("content") if isinstance(message, dict) else None
         if not isinstance(content, str) or not content.strip():
             raise AIError("invalid_provider_response", "Ollama 返回了空内容", status_code=502, provider_id=provider.id)
-        usage = None
-        prompt_count = data.get("prompt_eval_count")
-        eval_count = data.get("eval_count")
-        if isinstance(prompt_count, int) or isinstance(eval_count, int):
-            prompt_tokens = prompt_count if isinstance(prompt_count, int) else None
-            completion_tokens = eval_count if isinstance(eval_count, int) else None
-            total = None
-            if prompt_tokens is not None and completion_tokens is not None:
-                total = prompt_tokens + completion_tokens
-            usage = AIChatUsage(prompt_tokens=prompt_tokens, completion_tokens=completion_tokens, total_tokens=total)
-        return ChatOutcome(content=content, finish_reason=data.get("done_reason"), usage=usage)
+        usage = _ollama_usage(provider, data)
+        return ChatOutcome(content=content, finish_reason=_safe_finish_reason(data.get("done_reason")), usage=usage)
 
     def _tool_messages(
         self, messages: list[ProviderMessage], system_prompt: str | None
@@ -808,17 +856,10 @@ class OllamaAdapter(_AdapterBase):
             raise AIError("invalid_tool_call", "Ollama 返回了空的工具调用列表", status_code=502, provider_id=provider.id)
         if not calls and not content.strip():
             raise AIError("invalid_provider_response", "Ollama 返回了空内容", status_code=502, provider_id=provider.id)
-        prompt_count = data.get("prompt_eval_count")
-        eval_count = data.get("eval_count")
-        usage = None
-        if isinstance(prompt_count, int) or isinstance(eval_count, int):
-            prompt_tokens = prompt_count if isinstance(prompt_count, int) else None
-            completion_tokens = eval_count if isinstance(eval_count, int) else None
-            total = prompt_tokens + completion_tokens if prompt_tokens is not None and completion_tokens is not None else None
-            usage = AIChatUsage(prompt_tokens=prompt_tokens, completion_tokens=completion_tokens, total_tokens=total)
+        usage = _ollama_usage(provider, data)
         return ToolChatOutcome(
             content=content, tool_calls=tuple(calls),
-            finish_reason=data.get("done_reason"), usage=usage,
+            finish_reason=_safe_finish_reason(data.get("done_reason")), usage=usage,
         )
 
     def chat_stream(
@@ -873,24 +914,11 @@ class OllamaAdapter(_AdapterBase):
                     received = True
                     yield StreamDelta(text=text)
                 if event.get("done"):
-                    prompt_count = event.get("prompt_eval_count")
-                    eval_count = event.get("eval_count")
-                    usage = None
-                    if isinstance(prompt_count, int) or isinstance(eval_count, int):
-                        prompt_tokens = prompt_count if isinstance(prompt_count, int) else None
-                        completion_tokens = eval_count if isinstance(eval_count, int) else None
-                        total = (
-                            prompt_tokens + completion_tokens
-                            if prompt_tokens is not None and completion_tokens is not None
-                            else None
-                        )
-                        usage = AIChatUsage(
-                            prompt_tokens=prompt_tokens,
-                            completion_tokens=completion_tokens,
-                            total_tokens=total,
-                        )
+                    usage = _ollama_usage(provider, event)
+                    raw_reason = event.get("done_reason")
                     yield StreamDelta(
-                        finish_reason=str(event.get("done_reason") or "stop"),
+                        finish_reason=(_safe_finish_reason(raw_reason)
+                                       if raw_reason is not None else "stop"),
                         usage=usage,
                         done=True,
                     )
