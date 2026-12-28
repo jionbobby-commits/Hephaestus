@@ -1,6 +1,15 @@
 # 更新记录
 
-## V3.0 开发中（未发布，2026-12-27 更新）
+## V3.0 开发中（未发布，2026-12-28 更新）
+
+### 2026-12-28：凭据反射、请求校验与普通设置边界（开发中，未发布）
+
+- Provider 的畸形 usage、finish_reason、内容碎片、模型列表与工具参数现在在适配器边界归一化或转为固定安全错误；异常不再以原异常为 cause/context 透出。普通/工具、同步/SSE 服务端日志只保留安全标识与异常类型，不使用含输入的异常文本。新增合成哨兵覆盖 OpenAI-compatible、Ollama 与两类 Provider 路径；R-02 修复前可在 DEBUG 日志 traceback 中观察到合成 key，修复后响应/SSE/日志/SQLite/异常链均未命中。
+- FastAPI 请求校验响应只保留安全的 loc、静态 type/msg，不序列化原始 input/ctx/url；敏感键/值、嵌套列表、未知字段、非 JSON 请求体和顶层标量均经过合成哨兵回归。AI 路由与非 AI 路由各自保留原错误信封。
+- `AppSettings` / `AppSettingsPatch` 不再接受普通设置中的凭据键或凭据样式值，DataPort 写前再次防御；GET 隐藏旧版本已污染的值且不修改或删除旧 SQLite 行。专用 Provider 密钥流程未改，`has_key` 语义保留；历史明文仍需另行批准清理，禁止将其当已清除。
+- 变更文件：`app/v2/ai/{adapters,chat,validation}.py`、`app/v2/{contracts,dataport}.py`、`tests/test_v2_ai_security.py`、新增 `tests/test_v3_security_canary.py`。新哨兵初跑 39 failed、2 passed，最终 41 passed；定向 251 passed、1 skipped、2 warnings，隔离全量 357 passed、1 skipped、2 warnings。实际无头桌面 + TEMP SQLite/DPAPI + 本地模拟 Provider 验证响应/日志/盘面/重启/删除，不等同真实第三方模型或 GUI 验收。R-05/R-06 未修，发布门 BLOCKED；未改 V2 资产、未发布 V3。见[今日日报](docs/v3/reports/2026-12-28-daily-development-report.md)与[发布就绪矩阵](docs/v3/release-readiness.md)。
+
+### 2026-12-27：自定义配置的密钥隔离与发布门审计（开发中，未发布）
 
 ### 2026-12-27：自定义配置的密钥隔离与发布门审计（开发中，未发布）
 

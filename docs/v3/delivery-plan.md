@@ -1,5 +1,7 @@
 # V3 实施计划、依赖与验收门（2026-12-22）
 
+> **2026-12-28 更新：** 仅推进发布阻断 R-02/R-03/R-04。Provider 边界/异常日志、请求校验白名单、普通 settings 凭据拒绝与旧行隐藏均完成；新哨兵 41 项通过，关联定向 251 passed、1 skipped、2 warnings，隔离全量 357 passed、1 skipped、2 warnings，实际隔离无头桌面+DPAPI+确定性本地模拟端点通过。R-05 原子 revision/CAS、R-06 备份附件完整性仍阻断，V3.0 **发布门 BLOCKED**，无新包或 Release，也没有真实模型/Android 原生验收。以[发布就绪矩阵](release-readiness.md)和[今日日报](reports/2026-12-28-daily-development-report.md)为准；以下保留历史计划与更新。
+>
 > **2026-12-27 更新：** 今日只实施 P1 自定义配置密钥根隔离修复：4 项回归 RED→GREEN、定向 70 passed、1 skipped、2 warnings，真实隔离无头桌面+DPAPI 重启/删除通过，隔离全量 316 passed、1 skipped、2 warnings。发布门审计确认其他 P1（异常 usage 日志、422 回显、settings 任意键落库、笔记 revision 并发、备份缺附件段校验绕过）仍未修，发布 **BLOCKED**、无新包。当前状态和证据等级以[发布就绪矩阵](release-readiness.md)与[今日日报](reports/2026-12-27-daily-development-report.md)为准；以下保留原计划及历史更新。
 
 > **2026-12-23 更新：** V3-11 首个受控只读工具切片已实现并验证 FakeTransport、本机确定性模拟端点与实际桌面 UI；真实 Ollama/远程 Provider 未实测。Android 仅在临时目录生成 Capacitor 壳骨架，本机缺 JDK/Android SDK/设备，未产出 APK、未验证原生 SQLite/Keystore。以下未勾选条目是待办，不是发布日期承诺。证据与限制见[本轮报告](reports/2026-12-23-ai-tool-calling-android-validation.md)。

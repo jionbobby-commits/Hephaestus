@@ -6,7 +6,7 @@
 
 - 状态仅用：PASS / PARTIAL / FAIL / BLOCKED / NOT IN SCOPE。PASS 仅指该行的有限已执行范围，不代表整个产品发布通过；PARTIAL 表示存在真实实现/通过证据但验收门未满足；FAIL 表示已复现违反契约或必需发布门缺口；BLOCKED 表示当前环境或上游前置条件不足。
 - 证据分层：① 确定性单元/集成/假 transport；② 隔离临时 SQLite/DPAPI/FakeWebview 的真实本地进程；③ 实际 pywebview/WebView2 窗口与本地模拟端点（旧证据，不是 V3 新包）；④ 真实第三方模型/干净安装环境/Android 真机未取得。测试通过不自动升格证据等级。
-- 发布基线源码与本轮工作树见[今日日报](reports/2026-12-27-daily-development-report.md)；问题位置以该基线文件行号为准，本文件不改写旧报告。
+- 发布前基线审计见[12-27 日报](reports/2026-12-27-daily-development-report.md)，12-28 安全修复的工作树、执行证据和边界见[12-28 日报](reports/2026-12-28-daily-development-report.md)；问题位置以对应基线文件行号为准，本文件不改写旧报告。
 
 ## 发布门矩阵
 
@@ -75,7 +75,7 @@ backup.py 对无 attachments 键/None 返回 included=False；v2_attachments 与
 
 ## 12-28 执行快照（安全边界）
 
-本节为 12-28 安全修复的已执行证据，不覆盖 12-27 快照。三项问题均先写测试复现：新哨兵套件初跑 **39 failed、2 passed**；最小修复后新哨兵 **41 passed**、关联定向 **251 passed、1 skipped、2 warnings（32.93s）**，隔离全量 **357 passed、1 skipped、2 warnings（255.62s，退出码 0）**。无新 V3 EXE/安装包，发布门仍 **BLOCKED**。代码、Git/贡献证据和限制见[2026-12-28 日报](reports/2026-12-28-daily-development-report.md)。
+本节为 12-28 安全修复的已执行证据，不覆盖 12-27 快照。三项问题均先写测试复现：新哨兵套件初跑 **39 failed、2 passed**；最小修复后新哨兵 **41 passed**、关联定向 **251 passed、1 skipped、2 warnings（32.93s）**，隔离全量 **357 passed、1 skipped、2 warnings（255.62s，退出码 0）**。无新 V3 EXE/安装包，发布门仍 **BLOCKED**。代码主提交 `3dbc8735714ecfb92175686b5755264271983779` 本地 SSH 签名 Good、平台关联提交为 `jionbobby-commits` 但签名 `verified=false / unknown_key`；普通推送功能分支及 fast-forward 后的 `main` 均成功，两处 `Tests` 成功（`52282956347`、`52283001303`）。GitHub 日历在代码合入后实测当日计数 1、restricted=0；日报及状态文档为后续独立 docs-only 提交。详细传输、贡献与限制见[2026-12-28 日报](reports/2026-12-28-daily-development-report.md)。
 
 - **R-02：已修复。** app/v2/ai/adapters.py 对 usage/finish/content 和畸形模型列表统一验证，异常在边界转成安全错误且不留 cause/context；app/v2/ai/chat.py 的普通/工具流式/同步路径只记安全类型。回归在 tests/test_v3_security_canary.py，原 tests/test_v2_ai_security.py 的 422 断言更严格；未改取消/生命周期 CAS。
 - **R-03：已修复。** app/v2/ai/validation.py 以位置/类型/消息白名单替代敏感字段黑名单修补；显式触发普通、未知字段、嵌套、数组、敏感字段和非常规 JSON；原输入、ctx、raw errors 不进入响应。
