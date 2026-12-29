@@ -96,11 +96,11 @@
 - `354464d` 的功能分支 Linux Tests `52534257657` **success（378 passed、9 skipped、2 warnings、65.68s）**；随后实际执行普通 `git merge --ff-only feat/v3-ai-tools-foundation` 与 `git push origin main`，成功 `3457514..354464d`，无非强制/历史重写。远端 API `refs/heads/main`、`origin/main` 与本地 HEAD 均为 `354464d28d40b6df2180391cc03a044517f8c138`。
 - 合并后 main Actions run `52535261233`：**completed/success**，Linux 日志 **378 passed、9 skipped、2 warnings、65.96s**。URL `https://github.com/jionbobby-commits/Hephaestus/actions/runs/52535261233`。首轮 `52533570043` 诚实为失败；只有追加测试可移植性修正并 green 后才合并。
 - GitHub commit API 对两代码提交均返回作者账号 `jionbobby-commits`、`verification.verified=false` / `reason=unknown_key`：本地签名存在且可验证，但公钥未注册到 GitHub（前日已选择暂用本地签名）；不能用本地 Good 宣称平台 verified。
-- 本报告/状态文档随后单独 docs-only 提交并正常推送；其自身 SHA 由交付回执给出，不修改代码提交或 force push。
+- 本报告/状态文档随后单独 docs-only 提交并同步到远端；代码提交使用普通 git push，文档提交因普通推送被网络重置而经核验对象一致后使用 GitHub Git Data API 非强制更新，详见第 17 节，不修改代码提交或 force push。
 
 ## 13. GitHub 贡献与发布资产实查
 
-- 使用认证 GitHub GraphQL viewer `jionbobby-commits`，窗口 `2026-12-29T00:00:00+08:00` 至 `23:59:59+08:00`：文档/代码合并到 main 前实际 `totalContributions=0, restrictedContributionsCount=0`；代码提交成为 main 历史后实测 `totalContributions=2, restrictedContributionsCount=0`。这是 GitHub 当日实际日历计数增长，不靠伪造日期/邮箱/空提交；文档提交可能再计入或延迟，最后回执另记实测。
+- 使用认证 GitHub GraphQL viewer `jionbobby-commits`，窗口 `2026-12-29T00:00:00+08:00` 至 `23:59:59+08:00`：文档/代码合并到 main 前实际 `totalContributions=0, restrictedContributionsCount=0`；代码提交成为 main 历史后实测 `totalContributions=2, restrictedContributionsCount=0`；首份文档提交同步后实测 `totalContributions=3, restrictedContributionsCount=0`（第 17 节）。这是 GitHub 当日实际日历计数增长，不靠伪造日期/邮箱/空提交；本节回执提交的最终实测在交付回复单列。
 - GitHub Releases 只读清点仍为 `v2.0.2-rc.1`（预发布，5 资产）、`v2.0.0`、`v1.3.0`；未改动任何资产 ID、标签、SHA256 清单，未创建 V3 tag/release 或新 Windows EXE/installer。
 
 ## 14. 仍存在风险与发布门判定
@@ -116,4 +116,11 @@
 
 ## 16. 最终交付问答（截至本报告提交前实测）
 
-R-05 是否解决：是，在笔记更新及收藏/回收站/恢复状态并发边界；R-06 是否解决：是，在所列附件清单/恢复完整性边界。旧缺陷是否实际复现：是，原始基线新套件 11 failed/16 passed；目标与全量是否通过：29 passed，最终隔离全量386 passed/1 skipped/2 warnings；真实隔离备份恢复是否完成：是；损坏备份是否被拒绝并保留目标：是，三类演练与参数回归；12-28 安全回归是否通过：41 passed；GitHub 是否已同步：功能分支、main、文档后续提交均已普通推送、代码合并时本地与远端354464一致；Actions：首轮功能失败→追加测试修正后功能success、main success；贡献：代码合入后实测从0增到2，restricted0；真实DB是否未改：只读收尾见回执；剩余发布门：仍 BLOCKED；12-30建议：先独立验证会话 CAS 与候选打包，不提前发布。
+R-05 是否解决：是，在笔记更新及收藏/回收站/恢复状态并发边界；R-06 是否解决：是，在所列附件清单/恢复完整性边界。旧缺陷是否实际复现：是，原始基线新套件 11 failed/16 passed；目标与全量是否通过：29 passed，最终隔离全量386 passed/1 skipped/2 warnings；真实隔离备份恢复是否完成：是；损坏备份是否被拒绝并保留目标：是，三类演练与参数回归；12-28 安全回归是否通过：41 passed；GitHub 是否已同步：是，两代码提交为普通 git push，首份文档提交为对象核验后的 API 非强制更新，详见第17节；Actions：首轮功能失败→追加测试修正后功能 success、main 代码与文档 success；贡献：代码合入后实测从0增到2、首份文档同步后3，restricted0；真实DB是否未改：只读收尾见第17节与最终回执；剩余发布门：仍 BLOCKED；12-30建议：先独立验证会话 CAS 与候选打包，不提前发布。
+
+## 17. 交付回执与最终复核（文档提交 8757cd5 后实测）
+
+- 文档/报告提交 `8757cd55194caf888061ca15adf1c35a5853bea4`，父 `354464d`，仅修改 CHANGELOG.md、README.md、docs/ROADMAP.md、docs/v3/README.md、docs/v3/release-readiness.md 并新增本报告（6 文件 +153/-12）。实际 author/committer 为 `Bobby Zhang <jionbobby@gmail.com>`、日期 `2026-12-29T22:02:08+08:00`；本地 SSH 签名 Good。
+- 首份文档提交普通 `git push origin main` 退出128：`Recv failure: Connection was reset`。仅在验证作者/提交者/时间/消息/父与本地一致后，用已授权仓库 GitHub Git Data API 创建六个 blob（远端 SHA 逐一等于 git 本地对象）、以父树为基础生成精确等于本地 `010bd5e1ec54b11346587e2af2d03e4db39fecf6` 的树、以本地原始 SSH 签名创建精确等于本地 `8757cd5` 的远端提交，再 `force:false` PATCH main；未重写历史或调用 git push 冒充此传输。实测远端 main=本地 HEAD=main=origin/main=`8757cd5`，工作树干净，feature 分支仍指向已包含于 main 的 `354464d`。GitHub commit API author.login=`jionbobby-commits`，verification.verified=false / unknown_key。
+- 该文档提交的 Tests run [`52537232729`](https://github.com/jionbobby-commits/Hephaestus/actions/runs/52537232729) 为 completed/success，Linux 日志 **378 passed、9 skipped、2 warnings、70.78s**。认证 GraphQL 此后实测当日 `totalContributions=3`、restricted=0。
+- 最终只读真实用户库：16384 字节、SHA256 `441F092F52E9C1D98A6363B75460C6243D41BDA49234D5A4AB0C0A946FD8C36C`、mtime UTC `2026-12-22T14:20:53.4062325Z`，与开发前一致；未运行命中该真实目录的写入。GitHub Releases 仍仅既有 v2.0.2-rc.1/v2.0.0/v1.3.0，资产 ID/大小未改，无 V3 tag/Release/新包。**回执对报告的格式补充另为新 docs-only 提交，不改代码、测试、发布门或上述业务证据。**
