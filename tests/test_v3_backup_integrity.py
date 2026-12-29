@@ -215,12 +215,15 @@ def test_damaged_attachment_bundle_fails_verification_and_restore_without_touchi
         "bad_id": "manifest_invalid",
     }[case]
     original = _state(profile)
+    # A symlink attachment root is rejected earlier on POSIX with the generic
+    # unsafe_path code; Windows directory junctions reach the manifest check.
+    accepted = ("attachment_path_invalid", "unsafe_path") if case == "junction_root" else (expected,)
     with pytest.raises(BackupError) as verify_error:
         verify_backup_details(backup_path)
-    assert verify_error.value.code == expected
+    assert verify_error.value.code in accepted
     with pytest.raises(BackupError) as restore_error:
         restore_backup(backup_path, profile["db"], backup_dir=profile["root"].parent / "must-not-install")
-    assert restore_error.value.code == expected
+    assert restore_error.value.code in accepted
     assert _state(profile) == original
     assert not (profile["root"].parent / "must-not-install").exists()
 
