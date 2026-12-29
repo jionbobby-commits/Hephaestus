@@ -691,6 +691,11 @@ def _read_attachment_manifest(
     """Validate the manifest attachment section and every listed file."""
     section = payload.get("attachments")
     if section is None:
+        # Only genuinely older DB-only backups have no sidecar. A missing
+        # section must not silently discard an existing attachment bundle.
+        sidecar = _attachments_path(backup)
+        if sidecar.exists() or sidecar.is_symlink():
+            raise BackupError("manifest_invalid", "备份 manifest 缺少附件清单，但附件目录仍然存在。")
         return _empty_attachments()
     if not isinstance(section, dict):
         raise BackupError("manifest_invalid", "备份 manifest 的附件清单格式不正确。")
@@ -715,21 +720,35 @@ def _read_attachment_manifest(
         raise BackupError("manifest_invalid", "备份 manifest 的附件条目数量不一致。")
     normalized_files: list[dict[str, Any]] = []
     seen: set[str] = set()
+    seen_ids: set[str] = set()
     actual_total = 0
     for raw in files:
         if not isinstance(raw, dict):
             raise BackupError("manifest_invalid", "备份 manifest 的附件条目格式不正确。")
-        attachment_id = str(raw.get("id") or "").strip()
-        if not attachment_id:
+        raw_id = raw.get("id")
+        attachment_id = raw_id
+        if (not isinstance(attachment_id, str) or not attachment_id
+                or attachment_id.strip() != attachment_id or len(attachment_id) > 64):
             raise BackupError("manifest_invalid", "备份 manifest 的附件 ID 为空。")
+        if attachment_id in seen_ids:
+            raise BackupError("manifest_invalid", "备份 manifest 的附件 ID 重复。")
+        seen_ids.add(attachment_id)
         try:
-            stored_name = normalize_stored_name(raw.get("path"))
+            raw_path = raw.get("path")
+            stored_name = normalize_stored_name(raw_path)
         except AttachmentPathError as exc:
             raise BackupError(
                 "attachment_path_invalid", f"备份中的附件路径不安全：{attachment_id}。"
             ) from exc
+        if raw_path != stored_name:
+            raise BackupError("attachment_path_invalid", "备份中的附件路径不是规范形式。")
         size = raw.get("size")
-        sha256 = str(raw.get("sha256") or "").lower()
+        raw_sha = raw.get("sha256")
+        if not isinstance(raw_sha, str) or (
+            "name" in raw and not isinstance(raw.get("name"), str)
+        ) or ("mime" in raw and not isinstance(raw.get("mime"), str)):
+            raise BackupError("manifest_invalid", f"备份中的附件元数据无效：{attachment_id}。")
+        sha256 = raw_sha.lower()
         if not _is_nonnegative_int(size) or not _SHA256_RE.match(sha256):
             raise BackupError(
                 "manifest_invalid", f"备份中的附件元数据无效：{attachment_id}。"
@@ -778,6 +797,7 @@ def _read_attachment_manifest(
         actual_total += actual_size
     if actual_total != total_size:
         raise BackupError("manifest_invalid", "备份 manifest 的附件总大小不一致。")
+    _verify_exact_attachment_tree(sidecar, normalized_files)
     return {
         "included": True,
         "directory": sidecar.name,
@@ -785,6 +805,52 @@ def _read_attachment_manifest(
         "size": total_size,
         "files": normalized_files,
     }
+
+
+def _verify_exact_attachment_tree(sidecar: Path, files: list[dict[str, Any]]) -> None:
+    """Require the payload directory to be exactly the declared file tree."""
+    if sidecar.is_symlink() or sidecar.is_junction() or not sidecar.is_dir():
+        raise BackupError("attachment_path_invalid", "备份附件目录不能是链接或普通文件。")
+    expected_files = {os.path.normcase(item["path"]): item["path"] for item in files}
+    expected_dirs: set[str] = set()
+    for item in files:
+        parts = item["path"].split("/")[:-1]
+        for index in range(1, len(parts) + 1):
+            expected_dirs.add(os.path.normcase("/".join(parts[:index])))
+    observed: set[str] = set()
+    def visit(directory: Path, prefix: str) -> None:
+        try:
+            with os.scandir(directory) as iterator:
+                entries = list(iterator)
+        except OSError as exc:
+            raise BackupError("attachment_unreadable", "备份附件目录无法完整读取。") from exc
+        for entry in entries:
+            relative = f"{prefix}/{entry.name}" if prefix else entry.name
+            key = os.path.normcase(relative)
+            entry_path = Path(entry.path)
+            try:
+                is_link = entry.is_symlink() or entry_path.is_junction()
+                is_dir = entry.is_dir(follow_symlinks=False)
+                is_file = entry.is_file(follow_symlinks=False)
+            except OSError as exc:
+                raise BackupError("attachment_unreadable", "备份附件目录条目无法检查。") from exc
+            if is_link:
+                raise BackupError("attachment_path_invalid", f"备份附件目录包含符号链接：{relative}。")
+            if is_dir:
+                if key not in expected_dirs:
+                    raise BackupError("attachment_manifest_mismatch", f"备份附件目录包含未声明的目录：{relative}。")
+                visit(entry_path, relative)
+            elif is_file:
+                if key not in expected_files:
+                    raise BackupError("attachment_manifest_mismatch", f"备份附件目录包含未声明的文件：{relative}。")
+                if key in observed:
+                    raise BackupError("attachment_manifest_mismatch", "备份附件目录包含重复条目。")
+                observed.add(key)
+            else:
+                raise BackupError("attachment_path_invalid", f"备份附件目录包含非普通文件：{relative}。")
+    visit(sidecar, "")
+    if observed != set(expected_files):
+        raise BackupError("attachment_manifest_mismatch", "备份附件清单与实际文件不一一对应。")
 
 
 def _attachment_signature(
@@ -831,6 +897,26 @@ def _verify_attachment_files(root: Path, files: list[dict[str, Any]]) -> int:
             )
         total += actual_size
     return total
+
+
+def _verify_attached_bundle(
+    database: Path, info: DatabaseInfo, files: list[dict[str, Any]], root: Path
+) -> None:
+    """Validate the complete database + attachment bundle at its actual path."""
+    if root.is_symlink() or root.is_junction() or not root.is_dir():
+        raise BackupError("attachment_restore_failed", "恢复后的附件目录缺失或不是普通目录。")
+    conn = _connect(database, readonly=True)
+    try:
+        records = _attachment_records(conn, info.tables, root, check_files=False)
+    finally:
+        conn.close()
+    if _attachment_signature(records) != _attachment_signature(files):
+        raise BackupError("attachment_restore_failed", "恢复后的数据库附件记录与清单不一致。")
+    _verify_attachment_files(root, files)
+    try:
+        _verify_exact_attachment_tree(root, files)
+    except BackupError as exc:
+        raise BackupError("attachment_restore_failed", "恢复后的附件目录与清单不一致。") from exc
 
 
 def _manifest_payload(info: DatabaseInfo, backup: Path, attachments: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -928,24 +1014,26 @@ def _read_manifest(
     if manifest_count is not None and manifest_count != info.note_count:
         raise BackupError("backup_schema_mismatch", "备份笔记数量与 manifest 不一致。")
     attachments = _read_attachment_manifest(backup, payload)
-    if attachments["included"]:
-        conn = _connect(backup, readonly=True)
-        try:
-            db_attachments = _attachment_records(
-                conn,
-                info.tables,
-                _attachments_path(backup),
-                check_files=False,
-            )
-        finally:
-            conn.close()
-        if _attachment_signature(db_attachments) != _attachment_signature(
-            attachments["files"]
-        ):
-            raise BackupError(
-                "attachment_manifest_mismatch",
-                "备份数据库中的附件记录与 manifest 不一致。",
-            )
+    # The database is authoritative for references, including a legacy bundle
+    # that omitted the attachment section. Never accept an old DB with live
+    # attachment references as if it were an attachment-free backup.
+    conn = _connect(backup, readonly=True)
+    try:
+        db_attachments = _attachment_records(
+            conn,
+            info.tables,
+            _attachments_path(backup),
+            check_files=False,
+        )
+    finally:
+        conn.close()
+    if _attachment_signature(db_attachments) != _attachment_signature(
+        attachments["files"]
+    ):
+        raise BackupError(
+            "attachment_manifest_mismatch",
+            "备份数据库中的附件记录与 manifest 不一致。",
+        )
     return info, payload, attachments
 
 
@@ -1136,15 +1224,30 @@ def _create_safety_copy(target: Path, directory: Path) -> tuple[Path | None, boo
         valid = False
     destination = _unique_path(directory, "pre-restore" if valid else "pre-restore-corrupt")
     if valid:
+        saved_attachments = _attachments_path(destination)
         try:
             _copy_database(target, destination)
             _fsync(destination)
             info = inspect_database(destination, require_app_schema=True)
-            _write_manifest(destination, info)
+            # A rollback source needs both halves of the V2 state. Use the same
+            # verified manifest contract as an ordinary backup so incomplete or
+            # damaged safety snapshots can never be treated as rollback-ready.
+            attachment_root = default_attachment_root(target)
+            conn = _connect(destination, readonly=True)
+            try:
+                records = _attachment_records(conn, info.tables, attachment_root)
+            finally:
+                conn.close()
+            _copy_attachments(records, attachment_root, saved_attachments)
+            section = _attachment_manifest(destination, records)
+            _write_manifest(destination, info, section)
+            verify_backup_details(destination)
         except Exception:
-            # Keep the snapshot itself if the manifest could not be written:
-            # it may be the only remaining copy of the user's data.
+            # Keep the database snapshot if the manifest could not be written:
+            # it may be the only remaining copy of the user's data. It is not
+            # reported as verified unless its complete sidecar passed above.
             _cleanup(_manifest_path(destination))
+            _cleanup_dir(saved_attachments)
             raise
         return destination, True
     try:
@@ -1307,8 +1410,8 @@ def _restore_backup_unlocked(
         )
     backup_attachment_root = _attachments_path(backup_path)
     if attachments_included:
-        if target_attachment_root.is_symlink():
-            raise BackupError("unsafe_path", "拒绝覆盖符号链接附件目录。")
+        if target_attachment_root.is_symlink() or target_attachment_root.is_junction():
+            raise BackupError("unsafe_path", "拒绝覆盖符号链接或目录联接附件目录。")
         if target_attachment_root.exists() and not target_attachment_root.is_dir():
             raise BackupError("unsafe_path", "附件存储路径不是目录。")
         if _is_within(target_attachment_root, backup_attachment_root) or _is_within(
@@ -1350,10 +1453,13 @@ def _restore_backup_unlocked(
             try:
                 _copy_database(backup_path, stage)
                 _fsync(stage)
-                inspect_database(stage, require_app_schema=True)
+                staged_info = inspect_database(stage, require_app_schema=True)
                 if attachments_included:
                     _copy_attachments(
                         attachment_files, backup_attachment_root, stage_attachments
+                    )
+                    _verify_attached_bundle(
+                        stage, staged_info, attachment_files, stage_attachments
                     )
                 if safety_backup and target_path.exists():
                     safety_path, safety_verified = _create_safety_copy(
@@ -1391,6 +1497,10 @@ def _restore_backup_unlocked(
                 final_info = inspect_database(target_path, require_app_schema=True)
                 if final_info.integrity != "ok":
                     raise BackupError("corrupt_database", "恢复后完整性检查失败。")
+                if attachments_included:
+                    _verify_attached_bundle(
+                        target_path, final_info, attachment_files, target_attachment_root
+                    )
                 return RestoreResult(
                     source=str(backup_path),
                     destination=str(target_path),

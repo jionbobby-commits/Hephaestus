@@ -197,63 +197,131 @@ class SqlAlchemyDataPort:
         return note_to_public(self._note(note.id))
 
     def update_note(self, note_id: str, payload: NotePatch) -> NoteRead:
-        note = self._note(note_id)
-        if payload.revision is not None and payload.revision != note.revision:
-            raise ConflictError(f"笔记已被修改: 当前 revision={note.revision}")
         fields = payload.model_fields_set
+        now = utc_now_iso()
+        values: dict[str, Any] = {
+            "revision": NoteV2.revision + 1,
+            "updated_at": now,
+        }
         if "title" in fields:
             title = (payload.title or "").strip()
             if not title:
                 raise ValueError("标题不能为空")
-            note.title = title
+            values["title"] = title
         if "content_html" in fields:
-            note.content_html = payload.content_html or ""
+            content_html = payload.content_html or ""
+            values["content_html"] = content_html
             if "content_text" not in fields:
-                note.content_text = html_to_text(note.content_html)
+                values["content_text"] = html_to_text(content_html)
         if "content_text" in fields:
-            note.content_text = payload.content_text or ""
+            values["content_text"] = payload.content_text or ""
         if "category" in fields:
-            note.category = (payload.category.strip() or None) if payload.category else None
-        if "tags" in fields and payload.tags is not None:
-            note.tags = self._tags_by_ids(payload.tags)
+            values["category"] = (payload.category.strip() or None) if payload.category else None
+        tag_ids = payload.tags if "tags" in fields and payload.tags is not None else None
+        # Resolve tags only after the conditional note UPDATE wins. Keeping the
+        # UPDATE as the first database operation avoids a stale read snapshot;
+        # an invalid tag rolls the entire change back.
         if "is_favorite" in fields and payload.is_favorite is not None:
-            self._set_favorite(note, payload.is_favorite, touch=False)
-        note.revision += 1
-        note.updated_at = utc_now_iso()
-        self.session.commit()
-        return note_to_public(self._note(note.id))
+            favorite = bool(payload.is_favorite)
+            values["is_favorite"] = favorite
+            values["favorited_at"] = now if favorite else None
 
-    def _set_favorite(self, note: NoteV2, favorite: bool, *, touch: bool = True) -> None:
-        note.is_favorite = favorite
-        note.favorited_at = utc_now_iso() if favorite else None
-        if touch:
-            note.revision += 1
-            note.updated_at = utc_now_iso()
+        statement = update(NoteV2).where(NoteV2.id == note_id)
+        if payload.revision is not None:
+            statement = statement.where(NoteV2.revision == payload.revision)
+        try:
+            changed = self.session.execute(
+                statement.values(**values).execution_options(synchronize_session=False)
+            )
+            if changed.rowcount != 1:
+                # Distinguish a deleted note from a stale writer using a fresh
+                # read after releasing this statement; never report success here.
+                self.session.rollback()
+                self.session.expire_all()
+                current = self._note(note_id)
+                raise ConflictError(f"笔记已被修改: 当前 revision={current.revision}")
+            if tag_ids is not None:
+                tags = self._tags_by_ids(tag_ids)
+                self.session.execute(
+                    delete(v2_note_tags).where(v2_note_tags.c.note_id == note_id)
+                    .execution_options(synchronize_session=False)
+                )
+                if tags:
+                    self.session.execute(
+                        v2_note_tags.insert(),
+                        [{"note_id": note_id, "tag_id": tag.id} for tag in tags],
+                    )
+            self.session.commit()
+        except ConflictError:
+            raise
+        except Exception:
+            self.session.rollback()
+            self.session.expire_all()
+            raise
+        # The session is configured with expire_on_commit=False. Force the
+        # returned note (including eager tag/attachment relationships) to be
+        # loaded from the committed state rather than a pre-update identity map.
+        self.session.expire_all()
+        return note_to_public(self._note(note_id))
+
+    def _note_state_update(self, note_id: str, predicate: Any, values: dict[str, Any]) -> bool:
+        """Apply a revisioned state transition atomically; False means unchanged/missing."""
+        changed = self.session.execute(
+            update(NoteV2).where(NoteV2.id == note_id, predicate)
+            .values(**values).execution_options(synchronize_session=False)
+        )
+        if changed.rowcount != 1:
+            self.session.rollback()
+            self.session.expire_all()
+            return False
+        self.session.commit()
+        self.session.expire_all()
+        return True
 
     def set_favorite(self, note_id: str, favorite: bool) -> NoteRead:
         note = self._note(note_id)
-        self._set_favorite(note, favorite)
-        self.session.commit()
+        now = utc_now_iso()
+        self._note_state_update(
+            note.id,
+            NoteV2.id == note.id,
+            {
+                "is_favorite": favorite,
+                "favorited_at": now if favorite else None,
+                "revision": NoteV2.revision + 1,
+                "updated_at": now,
+            },
+        )
         return note_to_public(self._note(note_id))
 
     def trash_note(self, note_id: str) -> NoteRead:
-        note = self._note(note_id)
-        if not note.is_trashed:
-            note.is_trashed = True
-            note.trashed_at = utc_now_iso()
-            note.revision += 1
-            note.updated_at = utc_now_iso()
-            self.session.commit()
+        self._note(note_id)
+        now = utc_now_iso()
+        self._note_state_update(
+            note_id,
+            NoteV2.is_trashed.is_(False),
+            {
+                "is_trashed": True,
+                "trashed_at": now,
+                "revision": NoteV2.revision + 1,
+                "updated_at": now,
+            },
+        )
+        # A no-op (already trashed) or a lost race leaves the existing state.
         return note_to_public(self._note(note_id))
 
     def restore_note(self, note_id: str) -> NoteRead:
-        note = self._note(note_id)
-        if note.is_trashed:
-            note.is_trashed = False
-            note.trashed_at = None
-            note.revision += 1
-            note.updated_at = utc_now_iso()
-            self.session.commit()
+        self._note(note_id)
+        now = utc_now_iso()
+        self._note_state_update(
+            note_id,
+            NoteV2.is_trashed.is_(True),
+            {
+                "is_trashed": False,
+                "trashed_at": None,
+                "revision": NoteV2.revision + 1,
+                "updated_at": now,
+            },
+        )
         return note_to_public(self._note(note_id))
 
     def delete_note(self, note_id: str, *, permanent: bool = False) -> None:
