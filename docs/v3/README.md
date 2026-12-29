@@ -1,10 +1,11 @@
-# Hephaestus V3.0 开发基线（2026-12-28 更新）
+# Hephaestus V3.0 开发基线（2026-12-29 更新）
 
 V3 的目标是：保留 Windows 上稳定、本地优先的体验，把可验证的数据契约带到其他平台，并让 AI 只在用户显式授权、可解释并可停止的范围内使用笔记工具。跨设备访问需要真实身份认证与无静默丢数据的同步协议，当前没有实现或发布。
 
 ## 当前状态
 
 - **分支与发布：** 起始 `main` / `b3ef124` 是 V2.0.2-rc.1 预发布候选的基线；2026-12-24 本地全量回归与远端检查通过后，已将 `feat/v3-ai-tools-foundation` 快进合入 `main`（代码主提交 `8bea94a`）。V3 仍是未发布的开发中源码，未重建/替换既有 Windows 包/资产或 Release。
+- **2026-12-29 数据完整性修复：** R-05 笔记 revision CAS 改为 owner 层原子条件 UPDATE，成功一次/冲突409、失败和无效标签整笔回滚，favorite/trash/restore不再覆盖新正文；R-06 只接受真正无附件引用且无侧车的旧 DB-only 备份，严格核对 manifest 的 ID/规范路径/重复/SHA256/大小/实际文件树，恢复前暂存验证、替换后核验和失败回滚，安全副本完整包含 DB+附件。原始基线新套件 11 failed/16 passed，修复后 29 passed（8 CAS+21 备份）；关联39+安全41+最终隔离全量386 passed、1 skipped、2 warnings（308.00s）。实际 TEMP SQLite/虚构附件的备份恢复与三类损坏拒绝通过。首轮 Linux CI 因新增 junction_root 测试错误码过窄失败，仅修测试并追加提交后功能与 main CI green；未改 schema/UI/AI 权限/发布物，真实模型与 V3 新候选包仍缺，**发布门 BLOCKED**。见[12-29 日报](reports/2026-12-29-daily-development-report.md)。
 - **2026-12-28 安全边界：** 按 R-02/R-03/R-04 范围修复 Provider 畸形响应/异常链与日志反射、FastAPI 请求校验回显、普通 settings 任意键凭据落库。新合成哨兵套件 41 项（初跑 39 failed、2 passed；修复后全过）、关联定向 251 passed、1 skipped、2 warnings、隔离全量 357 passed、1 skipped、2 warnings。实际无头桌面 + TEMP SQLite/Windows DPAPI + 本地确定性模拟端点的响应/SSE/DEBUG 日志/文件盘面、重启读回和删除验证通过；没有真实模型、第三机构建审计或新 GUI/安装包验收。未更改 UI/权限/schema、V2 包或 Release；R-05/R-06 未修，**发布门仍 BLOCKED**。见[发布就绪矩阵](release-readiness.md)与[12-28 日报](reports/2026-12-28-daily-development-report.md)。
 - **2026-12-27 发布冲刺日：** 修复桌面自定义数据目录下的 API Key 存储跟随默认/继承目录的 P1：`AppPaths.secrets_dir` + `prepare_environment` 固定进程 DB/附件/密钥到同一选中配置；4 项隔离回归 RED 4 failed → GREEN 4 passed，定向 70 passed、1 skipped、2 warnings，实际临时目录无头桌面+DPAPI 重启读回/删除通过，隔离全量 316 passed、1 skipped、2 warnings（300.75s）；功能分支与 main 的 Tests 均 success，随后非强制 fast-forward 到同一签名提交 `be2399e`。同时建立[发布就绪矩阵](release-readiness.md)：除今天修复外，只读审计确认的多项 P1（密钥经畸形 usage traceback 进日志、422 回显、settings 任意键明文落库、笔记旧 revision 并发覆盖、备份缺附件段兼容绕过）尚未修复，**V3.0 发布门 BLOCKED，无新安装包**；真实 Provider/Android 原生仍未验收。详见[今日日报](reports/2026-12-27-daily-development-report.md)。
 - **2026-12-26 更新：** 审计停止/完成、状态转换/停止、迟到结果与并发请求的会话生命周期，修复持久化状态可被在途 worker 覆盖的问题。`SqlAlchemyDataPort.update_message_if_status` 只对仍为 `pending/streaming` 的 AI 消息条件更新；`ChatService.stop` 与普通/工具、同步/SSE 写入共用该栅栏，重复停止幂等，唯一终态胜者写状态，迟到结果只遵循已持久化终态。新增 15 项生命周期回归（8 项修复前失败），AI 定向 172 passed、1 skipped、2 warnings，隔离全量 313 passed、1 skipped、2 warnings（271.07s）。实际无头 FastAPI/uvicorn + 隔离 SQLite/DPAPI + 本地明确模拟的 Provider 验证工具轮、普通同步、普通 SSE 三组并发停止；它不是真实模型或原生 GUI 验收。权限、UI、schema 与发布物未变，详见[12-26 日报](reports/2026-12-26-daily-development-report.md)。
@@ -31,6 +32,7 @@ V3 的目标是：保留 Windows 上稳定、本地优先的体验，把可验�
 | [2026-12-26 日报](reports/2026-12-26-daily-development-report.md) | 生命周期只读审计、持久化状态栅栏、15 项回归、三组无头并发停止验证、Git/贡献证据与未决项 | 实际执行记录；fake transport 与本地模拟 Provider，不是真实模型或 Android 验收 |
 | [2026-12-27 日报](reports/2026-12-27-daily-development-report.md) | 发布冲刺首日只读门禁审计、P1 配置密钥隔离与 DPAPI 实跑、316 项全量、Git/Actions/贡献和未修 P1 | 实际执行；V3.0 发布门仍 BLOCKED，无新包或 Release |
 | [2026-12-28 日报](reports/2026-12-28-daily-development-report.md) | R-02/R-03/R-04 的统一合成哨兵复现、最小修复、357 项隔离全量、实际无头/模拟端点证据及未决 R-05/R-06 | 实际执行；不把模拟端点/单元测试当真实模型或发布验收 |
+| [2026-12-29 日报](reports/2026-12-29-daily-development-report.md) | R-05 revision CAS、R-06 备份附件完整性根因/修复、29 项新回归、隔离恢复演练、首轮CI修正与Git/贡献 | 实际执行；V3.0 发布门仍 BLOCKED，不把文件系统演练当新包 GUI 验收 |
 
 ## 本轮实现概览
 

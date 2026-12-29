@@ -1,7 +1,8 @@
 # 路线图
 
-## V3.0 开发中（2026-12-28 更新，未发布）
+## V3.0 开发中（2026-12-29 更新，未发布）
 
+- 2026-12-29 关闭两项数据完整性阻断：R-05 `update_note` 改用含 id/可选 expected revision 的原子条件 SQL UPDATE，单胜者递增、旧版本 409、失败/无效标签整笔回滚；状态操作按条件仅改自身字段，不再覆盖新正文。R-06 只把零附件且无侧车的真正 DB-only 备份视为旧格式；严格验证清单/数据库引用/精确附件树，暂存恢复前验证、替换后核验、失败回滚与完整安全副本。原始基线 11 failed/16 passed，最终新套件 29 passed、隔离全量 386 passed/1 skipped/2 warnings（308.00s），TEMP SQLite+虚构附件的恢复/三种损坏拒绝实测通过。首轮 Linux CI 因新 junction_root 参数错误码过严失败，仅追加测试可移植性修正（354464d）后功能与 main CI 均通过并普通 fast-forward 合入；不扩大为全 DataPort 并发/新包验收，**V3.0 发布门仍 BLOCKED**，无 V3 新包/Release。见[发布就绪矩阵](v3/release-readiness.md)与[今日日报](v3/reports/2026-12-29-daily-development-report.md)。
 - 2026-12-28 完成发布阻断 R-02/R-03/R-04 的安全边界修复：Provider 畸形响应与异常日志不再透传含合成 key 的校验/throwable 文本，422 只保留安全位置与静态类型/消息，普通 settings 拒绝凭据键/值并隐藏历史污染行而不删数据。41 项新哨兵初始 39 failed、2 passed，修复后 41 passed；关联定向 251 passed、1 skipped、2 warnings，隔离全量 357 passed、1 skipped、2 warnings；实际无头桌面进程 + TEMP SQLite/DPAPI + 本地模拟端点的响应/SSE/DEBUG 日志/盘面/重启/删除验证通过。没有真实模型/GUI/新包验收；未改权限/UI/schema，V2 资产与 Releases 不变。R-05 原子 revision/CAS、R-06 备份附件完整性仍阻断，**V3.0 发布门 BLOCKED**；见[发布就绪矩阵](v3/release-readiness.md)与[今日日报](v3/reports/2026-12-28-daily-development-report.md)。
 
 - 2026-12-27 实施一项 P1 密钥存储隔离修复：桌面自定义数据目录现在拥有并固定自己的 `secrets/`，不受默认 LOCALAPPDATA 或继承的数据/秘密目录环境变量影响；4 项 prepare_environment 回归由 RED 全败到 GREEN 全过，定向 70 passed、1 skipped、2 warnings，真实隔离无头桌面+Windows DPAPI 重启/删除通过，隔离全量 316 passed、1 skipped、2 warnings；功能分支与 `main` 的 `Tests` 均通过后，非强制 fast-forward 到同一签名主修复 `be2399e`。发布门审计同时确认多类尚未修复的 P1（密钥日志/422/设置边界、笔记并发 revision、备份附件完整性），V3.0 发布门 **BLOCKED**，无新 EXE/安装包/Release；详见[发布就绪矩阵](v3/release-readiness.md)与[今日日报](v3/reports/2026-12-27-daily-development-report.md)。

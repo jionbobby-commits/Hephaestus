@@ -1,6 +1,13 @@
 # 更新记录
 
-## V3.0 开发中（未发布，2026-12-28 更新）
+## V3.0 开发中（未发布，2026-12-29 更新）
+
+### 2026-12-29：笔记原子 revision 与备份附件完整性（开发中，已合入 main，未发布）
+
+- `app/v2/dataport.py`：`update_note` 以单条含 id/期望 revision 的 SQL 条件 UPDATE 作为首个写操作，成功原子递增并同事务替换标签；冲突/缺失回滚后分别 409/404，无效标签与失败更新不留下部分字段。favorite/trash/restore 改条件状态更新，不覆盖并发更新的正文，重复状态操作幂等。无 revision 的旧 PATCH 保持兼容。
+- `app/v2/backup.py`：缺失 attachments 段只有确实无侧车且数据库附件引用为零时才兼容旧 DB-only；清单校验 ID、规范路径/重复、非负大小/总计、SHA256 与真实文件树一一对应，拒绝额外文件/目录、符号链接或 junction；安全副本含完整附件并验证，restore 暂存前验证、替换后再验证、失败回滚，损坏包不能覆盖或半恢复当前数据。
+- 新增 `tests/test_v3_note_cas.py`（8）与 `tests/test_v3_backup_integrity.py`（21）：原始基线临时树 11 failed/16 passed，修复后新套件 29 passed；关联39、安全哨兵41、最终隔离全量386 passed/1 skipped/2 warnings（308.00s）。真实隔离 TEMP SQLite 与虚构附件的备份→验证→新目标恢复、删除/篡改/缺清单拒绝且目标不变通过。
+- 代码 `59db3f8` 首轮 Linux CI 新建 junction_root 参数只接受 Windows 错误码而失败；POSIX `unsafe_path` 与 Windows `attachment_path_invalid` 均为安全拒绝，仅修正该新测试（`354464d`），未放松生产校验；后续功能与 main CI 均通过后普通 fast-forward main。两提交本地 SSH Good，GitHub verified=false/unknown_key；代码合入后当日贡献实测 0→2、restricted=0。V3 新包/GUI/安装/真实模型/Android 原生仍未验收，**发布门仍 BLOCKED**，V2 资产未改。详见[12-29 日报](docs/v3/reports/2026-12-29-daily-development-report.md)与[发布就绪矩阵](docs/v3/release-readiness.md)。
 
 ### 2026-12-28：凭据反射、请求校验与普通设置边界（开发中，未发布）
 
