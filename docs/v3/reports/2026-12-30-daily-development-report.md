@@ -4,7 +4,7 @@
 
 目标：在不降低发布标准、不碰真实用户数据的前提下，完成 V3.0 发布候选门禁审计，修复必要缺陷，冻结/构建隔离 Windows 候选，并用实际安装候选验证桌面、AI 模拟链路、附件与数据恢复、V2→V3 升级。
 
-**结论：本机候选 `3.0.0-rc.1` 已构建并完成本机安装验收；正式发布建议为 B — BLOCKED。** 真实 Ollama/第三方模型、干净 Windows VM、签名与正式发布材料仍未满足，不创建 V3 tag/Release、不上传 V3 资产。本轮实际发现并关闭三项候选问题：会话更新并发覆盖、`system` 主题首次点击无视觉变化、SSE 尚未开始时的快速停止无效。另新增附件路径边界回归，未发现需修改的生产接口缺陷。
+**结论：本机候选 `3.0.0-rc.1` 已构建并完成本机安装验收；正式发布建议为 B — BLOCKED。** 真实 Ollama/第三方模型、干净 Windows VM、签名与正式发布材料仍未满足，不创建 V3 tag/Release、不上传 V3 资产。本轮实际发现并关闭三项候选问题：会话更新并发覆盖、`system` 主题首次点击无视觉变化、SSE 尚未开始时的快速停止无效。另新增附件路径边界回归，未发现需修改的生产接口缺陷。候选首次远端 Linux CI 发现新增测试自身的平台假设（不是生产失败），以独立测试补提交修正并重跑通过，详见 §3.6、§5 和 §11。
 
 范围口径：本文区分静态/自动化、**实际安装的打包候选+真实本地窗口/后端/SQLite**、以及真实第三方模型；本机聊天验收使用明确标记“非真实模型”的确定性 HTTP 模拟端点。
 
@@ -45,20 +45,28 @@
 - R-02/R-03/R-04 既有合成哨兵、权限默认关闭/只读授予、R-05/R-06 均纳入最终全量；本轮未发现需要扩大修改范围的新问题。未改 schema、迁移、AI 写入或 Provider 权限。
 - 版本元数据从 V2 候选更新到 `3.0.0-rc.1`，EXE 数值 `3.0.0.1`；`app.release` 的既有公开下载清单保持历史，不伪称 V3 已发布。
 
+### 3.6 Linux CI 首轮失败：新增测试的 Windows-only 假设
+
+- 首轮 feature Actions `Tests` [run 52783198019](https://github.com/jionbobby-commits/Hephaestus/actions/runs/52783198019) 对应代码提交 A，在 Python 3.12.16 Linux 上真实结果 **5 failed / 413 passed / 9 skipped**；不能因 Windows 426 passed 就称远端全绿。逐项读任务 163377136454 日志：1 项把 POSIX 路径当 Windows 大小写不敏感文件系统；3 项无条件导入 Windows `_winapi.CreateJunction` 来测试 junction；1 项 HTTP 夹具只覆盖 DB，却让不涉及 Provider 密钥的路由构造 `ChatService` 时初始化宿主系统密钥存储，Linux runner 无可用 keyring/secret-tool。
+- 修正仅改两个新增测试文件，没有修改生产、schema、候选二进制或降低 Windows 覆盖：混合分隔符归一在两种平台都断言，大小写别名只对 Windows 断言同一文件，POSIX 明确断言不会错误指向另存拼写，同时用实际大小写路径正常读取/删除附件；3 个 Windows junction 用例在非 win32 由 `skipif` 标记，Windows 仍全部执行；HTTP CAS 夹具注入内存 SecretStore 并清理覆盖，仍执行真实 FastAPI/路由/SQLite 409/404/204/CAS。独立签名提交 C1 `eeebadaac9ee7abb5f9a738f3da787fd8a8621e6` 父为 B，时间 `2026-12-30T23:52:19+08:00`，普通 push 成功。
+- 复验：本机定向 `40 passed, 1 warning in 3.41s`；本机最终串行全量 **426 passed, 1 skipped, 2 warnings in 313.64s**。修正后 feature Actions [run 52785272143](https://github.com/jionbobby-commits/Hephaestus/actions/runs/52785272143) **success**，远端日志 **415 passed / 12 skipped / 2 warnings in 61.49s**；Linux 相对 Windows 多出的 11 项 skip 含本轮 3 个 Windows-only junction，不能当作 Linux 执行了该 3 项。首轮失败保留可审计，没有通过删测、跳测制造 Windows 通过结果。
+- 生产代码自 A 起未因 CI 再改；C1 只纠正测试平台假设。候选重建/实际安装验收在 A 的冻结生产源码上完成；提交后的全量复验包含同一生产源码及最终测试。
+
 ## 4. 修改文件
 
 - 生产/版本：`VERSION`、`app/version.py`、`app/v2/dataport.py`、`desktop/__init__.py`、`desktop/main.py`、`build/Hephaestus.spec`、`build/version_info.txt`、`installer/Hephaestus.iss`、`static/chat.js`、`static/script.js`、`static/index.html`，新增 `static/theme.js`。
 - 测试：`tests/frontend/chat.test.cjs`、新增 `tests/frontend/theme.test.cjs`、`tests/test_desktop.py`、`tests/test_release_metadata.py`、新增 `tests/test_v3_conversation_cas.py` 与 `tests/test_v3_attachment_paths.py`。共 18 个代码/测试/版本路径。
+- C1 仅再改 `tests/test_v3_attachment_paths.py` 与 `tests/test_v3_conversation_cas.py` 的跨平台断言/夹具；不改上述生产路径。文档回填仅改本日报与发布门矩阵。
 - 文档：更新 [发布就绪矩阵](../release-readiness.md)、README、CHANGELOG、ROADMAP、V3 README，新增本文与 [最终隔离候选截图](../assets/2026-12-30-rc1-tool-ui-light.png)。截图是 TEMP 虚构数据、实际安装候选、浅色切换后界面，明确显示“验收模拟端点（非真实模型）”，SHA256 `a30b7b7361f8c651a83de2817838d40fe01f3b775a4e470f3a6e623330ab4d9c`。
 - 真实用户库、真实附件、既有 V2 Release 资产、正式 `mobile/` 未修改。`dist/` 被忽略，二进制不提交。
 
 ## 5. 自动化测试与静态检查（实际执行）
 
-- 最终代码重建后串行全量：`.venv/Scripts/python.exe -m pytest -q`，进程级 `HEPHAESTUS_DATABASE_URL=sqlite:///C:/Users/Bobby-Zhang/AppData/Local/Temp/heph-v3-rc-acceptance-20261230/final-full-pytest.db`，候选相关测试环境指向最终 onedir/installer。结果 **426 passed, 1 skipped, 2 warnings in 318.76s，exit 0**。未并发运行 GUI。
-- 既有 skip：`test_file_secret_store_fails_closed_without_dpapi` 条件用例（Windows DPAPI 可用时跳过）。既有 warnings：Starlette TestClient 的 httpx 弃用提示（建议 httpx2）、`export_notes_api_v2_exports_notes_get` 重复 OpenAPI operation id。未删测/跳测制造通过。
-- 今日新增：后端 40 项（R-07 7、附件路径 33）；前端 +8（主题 3、快速停止 5）。R-07/附件在版本更新前关联定向曾实测 `272 passed, 1 skipped, 1 warning in 28.77s`；最终提交清理一个测试文件尾空行后仅复验新 40 项通过，最终串行全量覆盖所有最终代码。
+- 最终代码重建后、CI 夹具修正前串行全量：隔离 `final-full-pytest.db`，候选相关环境指最终 onedir/installer，**426 passed, 1 skipped, 2 warnings in 318.76s**。修正后最终一次串行全量：隔离 `final-ci-fix-full.db`，**426 passed, 1 skipped, 2 warnings in 313.64s，exit 0**。两次均未并发运行 GUI。
+- 既有 skip：`test_file_secret_store_fails_closed_without_dpapi` 条件用例（Windows DPAPI 可用时跳过）。既有 warnings：Starlette TestClient 的 httpx 弃用提示（建议 httpx2）、`app/v2/api.py` `export_notes` 的重复 OpenAPI operation id（本轮最终运行显示 head 变体，先前显示 get，属同一个既有重复 ID）。未删测/跳测制造通过。
+- 今日新增：后端 40 项（R-07 7、附件路径 33；Windows 全执行，Linux 3 个 junction 明示平台跳过、37 执行）；前端 +8（主题 3、快速停止 5）。R-07/附件在版本更新前关联定向曾实测 `272 passed, 1 skipped, 1 warning in 28.77s`；清理测试文件尾空行后及 CI 夹具修正后各复验新 40 项通过，最终串行全量覆盖最终测试。
 - `compileall -q app desktop tests` exit 0；bundled Node v24.22.3 `--check` 检查 `static/chat.js`、`dataport.js`、`note-search.js`、`script.js` 以及本轮 `theme.js` 接线均通过；前端 Node 单测最终 **28 passed / 0 failed**（chat、dataport、note-search、theme）。
-- 正式 `mobile/` 未改，只重跑 Node 24 宿主契约 **6 passed** + bundled `tsc --noEmit -p tsconfig.json` exit 0；这只是宿主 TS/SQLite 基线，不是 Android/Capacitor 原生结果。Git diff whitespace 与暂存新增凭据样式扫描在提交前通过（未输出/提交凭据）；文档提交后再次复核。
+- 正式 `mobile/` 未改，只重跑 Node 24 宿主契约 **6 passed** + bundled `tsc --noEmit -p tsconfig.json` exit 0；这只是宿主 TS/SQLite 基线，不是 Android/Capacitor 原生结果。代码与文档暂存差异 `git diff --check` 通过，新增文本凭据样式扫描 0 命中（未输出/提交凭据）；C1 最终测试差异已用临时隔离库复验。
 - 必须保留的探针修正：原生 SaveAs 现代 WebView2 文件名 Edit 文本为空，旧辅助脚本选错控件；探针改按 id1001/空初值填 TEMP 目标后实际保存成功，不是绕过产品。恢复损坏包最初误断言409，产品实际422 `attachment_size_mismatch` 是正确拒绝。升级首次脚本误以为 DB hash 必须改变，实际 schema 未变字节一致是正确保留。这些探针期望已纠正，不记作产品缺陷或测试通过来源。
 
 ## 6. 实际安装候选的 Windows GUI 验收
@@ -98,7 +106,7 @@
 
 ## 10. 安全、敏感信息与数据边界
 
-- 代码及文档只包含合成/虚构哨兵，无真实密钥、token、cookie、用户笔记、附件或日志被提交；不输出 GCM 凭据。最终差异须再次 diff-check/凭据样式扫描后提交。
+- 代码及文档只包含合成/虚构哨兵，无真实密钥、token、cookie、用户笔记、附件或日志被提交；不输出 GCM 凭据。最终差异已 diff-check/凭据样式扫描后提交，见 §11。
 - **真实默认 profile 边界复核**：只读 DB 元数据始终为大小16384B、SHA256 `441f092f52e9c1d98a6363b75460c6243d41bda49234d5a4ab0c0a946fd8c36c`、mtime `2026-12-22T14:20:53.4062325Z`，与开发前用户基线一致；未迁移/读取笔记/写入或清理真实附件/数据库。
 - **需要明确披露的偏差**：早期一次候选默认自检未给 `--data-dir`，向真实既有桌面日志 `%LOCALAPPDATA%/Hephaestus/logs/hephaestus-desktop.log` 追加了启动记录（只读元数据大小25744B、mtime变为 `2026-12-30T14:33:39Z`）；未读/导出日志内容，未提交日志，DB与 attachments 哈希/元数据未变。这是本轮隔离执行偏差，不是数据迁移/损坏；之后自检、GUI、升级、恢复全部使用 TEMP profile/明确 SECRET_DIR。
 - 没有真实 Ollama/付费 API/真实 key；没有下载模型；没有购买证书/改系统安全/启停系统服务；没有 reset/clean/rebase/force/history rewrite；没有修改既有 V2 Releases 资产、没有创建 V3 Release/Tag。
@@ -106,8 +114,13 @@
 ## 11. 提交、推送、GitHub Actions 与贡献记录
 
 - 主代码/版本/回归提交：`443ec6b54f54d2cbc1cb510af90978b15af11133`，父 `ddfe0e520d562824679ba3f56ca0c46bac6dbeb`，作者 Bobby Zhang <jionbobby@gmail.com>，时间 `2026-12-30T23:40:41+08:00`，18 文件 +694/-49。普通 `git push -u origin feat/v3-release-rc-20261230` 成功；本地 SSH签名 Good，GitHub 签名验证预计仍为 unknown_key（公钥未注册，不能把本地 Good 写成平台 verified）。
-- 本文所在文档记录提交及最终 HEAD / main 快进、Actions、贡献：待实际完成后回填。
-<!-- FINAL_REMOTE_BACKFILL -->
+- 验收/文档记录提交 B：`929e0096fded3ff14640d1734aab005c500d1dd0`，父 A，作者/时间同上（2026-12-30 23:45:25 +08:00），7 文件 +174/-86，本地签名 Good。首次单独 push 返回 `Recv failure: Connection was reset`，远端未变化；随后普通 push C1 成功同时送达 B 与 C1，不需要改用 API 写 ref。
+- CI 测试兼容提交 C1：`eeebadaac9ee7abb5f9a738f3da787fd8a8621e6`，父 B，作者 Bobby Zhang <jionbobby@gmail.com>，`2026-12-30T23:52:19+08:00`，仅两测试文件，本地签名 Good；普通 `git push origin feat/v3-release-rc-20261230` exit 0，remote feature 指向 C1。
+- 合并资格：本机最终串行全量通过且 C1 的 Linux `Tests` run 52785272143 success；feature 包含起点 main 全部历史、无冲突、无生产变更在 CI 修正中。以普通 `git merge --ff-only eeebada…` 将本地 main 从 `ddfe0e5` 快进到 C1，再普通 `git push origin main`（`ddfe0e5..eeebada main -> main`）成功；未 force、未重写历史。只合并 RC 验证代码/文档到默认分支，**没有创建 V3 Tag/Release 或上传候选资产**。
+- GitHub API 核验 A/C1 作者账号关联 `jionbobby-commits`，提交 `verification.verified=false`、`reason=unknown_key`：本地 SSH `Good signature` 不等于 GitHub 验证通过，专用公钥尚未登记。平台时间与提交作者日期均为真实 2026-12-30。
+- 实际贡献证据：在 main 快进并普通推送 **eeebada** 后查询 `viewer.contributionsCollection`（`2026-12-30T00:00:00+08:00` 至 `23:59:59+08:00`），日历当天 **3（restricted=0）**，这是当日仅位于 feature 时读到 0 后，合入默认分支才出现实际增长。记录时它是代码 A、文档 B、测试 C1 三条可计提交；后续文档回填及再次合入可能再增，不预先把尚未发生的增长写入本表。
+- 默认分支 C1 的远端 Actions 最终均 **completed / success**：Tests run [52786337503](https://github.com/jionbobby-commits/Hephaestus/actions/runs/52786337503)（job 163387941379，Run tests 成功，2026-12-30T16:00:15Z）；Windows Build Validation run [52786337501](https://github.com/jionbobby-commits/Hephaestus/actions/runs/52786337501)（job 163387941724，Build onedir and verify version、Build installer and record evidence、Run Windows package tests 等全部成功，2026-12-30T16:00:27Z）。它们是合并后实际完成的 CI 证据，不代替本机限制披露。
+- 最终回填提交是本节之后新增的 docs 提交，只改本日报/矩阵，不改代码、测试、候选资产或门禁结论。系统时钟已跨过新加坡时区午夜，回填提交使用实际 2026-12-31 时间并由本地 SSH 签名，没有回填日期；§11 的贡献 3 是 **2026-12-30 当日**快照，跨日提交不能冒充昨日贡献。Git 历史保留该提交的准确 SHA。
 
 ## 12. 剩余风险与正式发布建议
 
