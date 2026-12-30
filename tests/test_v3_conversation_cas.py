@@ -12,6 +12,8 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.main import app
+from app.v2.ai.api import get_ai_secret_store
+from app.v2.ai.secrets import InMemorySecretStore
 from app.v2.ai.capability import CAPABILITY_HEADER, configure_capability_token, current_token, reset_for_tests
 from app.v2.contracts import ConversationCreate, ConversationPatch
 from app.v2.dataport import ConflictError, SqlAlchemyDataPort
@@ -235,6 +237,9 @@ def test_http_stale_patch_is_409_missing_404_and_delete_is_isolated(profile):
             yield session
 
     app.dependency_overrides[get_v2_session] = override
+    # The metadata route builds ChatService, whose provider dependency initializes
+    # a system key store on some platforms. This test never uses provider secrets.
+    app.dependency_overrides[get_ai_secret_store] = lambda: InMemorySecretStore()
     configure_capability_token(CAP_TOKEN)
     cid = profile["id"]
     other_id = profile["other"]
@@ -263,6 +268,7 @@ def test_http_stale_patch_is_409_missing_404_and_delete_is_isolated(profile):
             assert other.status_code == 204
     finally:
         app.dependency_overrides.pop(get_v2_session, None)
+        app.dependency_overrides.pop(get_ai_secret_store, None)
         reset_for_tests()
         engine.dispose()
     final = _fresh(profile)

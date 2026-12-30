@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import hashlib
-import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -64,7 +64,15 @@ def test_normal_mixed_separator_is_canonical_and_case_is_preserved(profile):
     file = nested / 'CaseName.TXT'
     file.write_bytes(PAYLOAD)
     assert normalize_stored_name('Folder\\Sub/CaseName.TXT') == 'Folder/Sub/CaseName.TXT'
-    assert attachment_path(profile['root'], 'folder/sub/casename.txt') == file.resolve()
+    lookup = attachment_path(profile['root'], 'folder/sub/casename.txt')
+    if sys.platform == 'win32':
+        # NTFS is case-insensitive, so the lower-case spelling reaches the same file.
+        assert lookup == file.resolve()
+    else:
+        # POSIX keeps distinct spellings; normalization must not rename the stored file.
+        assert lookup == profile['root'] / 'folder' / 'sub' / 'casename.txt'
+        assert not lookup.exists()
+    assert attachment_path(profile['root'], 'Folder\\Sub/CaseName.TXT') == file.resolve()
     _attach(profile, 'att-case', 'Folder\\Sub/CaseName.TXT', PAYLOAD)
     with Session(create_engine('sqlite:///' + profile['database'].as_posix())) as session:
         item = prepare_attachment_content(session, profile['note_id'], 'att-case', allow_inline=False)
@@ -91,6 +99,7 @@ def test_malformed_relative_paths_rejected_before_any_access(tmp_path, bad_name)
     assert outside.read_bytes() == PAYLOAD
 
 
+@pytest.mark.skipif(sys.platform != 'win32', reason='Windows junction escape semantics')
 def test_windows_junction_escape_is_rejected_and_outside_file_is_intact(profile):
     secret = profile['outside'] / 'secret.txt'
     secret.write_bytes(PAYLOAD)
@@ -104,7 +113,10 @@ def test_windows_junction_escape_is_rejected_and_outside_file_is_intact(profile)
     assert secret.read_bytes() == PAYLOAD
 
 
-@pytest.mark.parametrize('case', ['traversal', 'absolute', 'drive', 'junction'])
+@pytest.mark.parametrize('case', [
+    'traversal', 'absolute', 'drive',
+    pytest.param('junction', marks=pytest.mark.skipif(sys.platform != 'win32', reason='Windows junction escape semantics')),
+])
 def test_production_read_and_delete_never_remove_outside_file(profile, case):
     secret = profile['outside'] / 'secret.txt'
     secret.write_bytes(PAYLOAD)
@@ -152,6 +164,7 @@ def test_normal_attachment_read_and_delete_disk_and_metadata(profile):
     assert not file.exists()
 
 
+@pytest.mark.skipif(sys.platform != 'win32', reason='Windows junction scan semantics')
 def test_scan_does_not_follow_junction_or_offer_its_target_for_cleanup(profile):
     file = profile['root'] / 'normal.txt'
     file.write_bytes(PAYLOAD)
