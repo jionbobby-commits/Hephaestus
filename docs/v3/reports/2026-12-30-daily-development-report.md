@@ -11,7 +11,7 @@
 ## 2. 开发前基线与审计入口
 
 - 仓库：`D:/Users/Bobby-Zhang/Documents/Hephaestus`，远端 `https://github.com/jionbobby-commits/Hephaestus.git`。
-- 起始 `main` 与 `origin/main` 均为 `ddfe0e520d562824679ba3f56ca0c46bac6dbeb`，工作区干净；新建并只在 `feat/v3-release-rc-20261230` 开发，不改历史、不 force push。
+- 起始 `main` 与 `origin/main` 均为 `ddfe0e520d562824679ba3f56ca0c46dbac6dbeb`，工作区干净；新建并只在 `feat/v3-release-rc-20261230` 开发，不改历史、不 force push。
 - 读取 [发布门矩阵](../release-readiness.md)、[12-29 日报](2026-12-29-daily-development-report.md)、[V3 基线](../README.md)、README/CHANGELOG/ROADMAP、版本元数据、PyInstaller/Inno 配置；审计 R-02 至 R-06 的既有证据，不把昨日报告当作今日候选已通过。
 - GitHub 读取远端分支/Releases：`main` 起点一致；既有 Releases `v2.0.2-rc.1`（id 489781221，5 资产）、`v2.0.0`（462240213，4 资产）、`v1.3.0`（454393314，4 资产）均保留原 digest/大小，无 V3 Release。
 
@@ -113,7 +113,7 @@
 
 ## 11. 提交、推送、GitHub Actions 与贡献记录
 
-- 主代码/版本/回归提交：`443ec6b54f54d2cbc1cb510af90978b15af11133`，父 `ddfe0e520d562824679ba3f56ca0c46bac6dbeb`，作者 Bobby Zhang <jionbobby@gmail.com>，时间 `2026-12-30T23:40:41+08:00`，18 文件 +694/-49。普通 `git push -u origin feat/v3-release-rc-20261230` 成功；本地 SSH签名 Good，GitHub 签名验证预计仍为 unknown_key（公钥未注册，不能把本地 Good 写成平台 verified）。
+- 主代码/版本/回归提交：`443ec6b54f54d2cbc1cb510af90978b15af11133`，父 `ddfe0e520d562824679ba3f56ca0c46dbac6dbeb`，作者 Bobby Zhang <jionbobby@gmail.com>，时间 `2026-12-30T23:40:41+08:00`，18 文件 +694/-49。普通 `git push -u origin feat/v3-release-rc-20261230` 成功；本地 SSH签名 Good，GitHub 签名验证预计仍为 unknown_key（公钥未注册，不能把本地 Good 写成平台 verified）。
 - 验收/文档记录提交 B：`929e0096fded3ff14640d1734aab005c500d1dd0`，父 A，作者/时间同上（2026-12-30 23:45:25 +08:00），7 文件 +174/-86，本地签名 Good。首次单独 push 返回 `Recv failure: Connection was reset`，远端未变化；随后普通 push C1 成功同时送达 B 与 C1，不需要改用 API 写 ref。
 - CI 测试兼容提交 C1：`eeebadaac9ee7abb5f9a738f3da787fd8a8621e6`，父 B，作者 Bobby Zhang <jionbobby@gmail.com>，`2026-12-30T23:52:19+08:00`，仅两测试文件，本地签名 Good；普通 `git push origin feat/v3-release-rc-20261230` exit 0，remote feature 指向 C1。
 - 合并资格：本机最终串行全量通过且 C1 的 Linux `Tests` run 52785272143 success；feature 包含起点 main 全部历史、无冲突、无生产变更在 CI 修正中。以普通 `git merge --ff-only eeebada…` 将本地 main 从 `ddfe0e5` 快进到 C1，再普通 `git push origin main`（`ddfe0e5..eeebada main -> main`）成功；未 force、未重写历史。只合并 RC 验证代码/文档到默认分支，**没有创建 V3 Tag/Release 或上传候选资产**。
@@ -121,6 +121,10 @@
 - 实际贡献证据：在 main 快进并普通推送 **eeebada** 后查询 `viewer.contributionsCollection`（`2026-12-30T00:00:00+08:00` 至 `23:59:59+08:00`），日历当天 **3（restricted=0）**，这是当日仅位于 feature 时读到 0 后，合入默认分支才出现实际增长。记录时它是代码 A、文档 B、测试 C1 三条可计提交；后续文档回填及再次合入可能再增，不预先把尚未发生的增长写入本表。
 - 默认分支 C1 的远端 Actions 最终均 **completed / success**：Tests run [52786337503](https://github.com/jionbobby-commits/Hephaestus/actions/runs/52786337503)（job 163387941379，Run tests 成功，2026-12-30T16:00:15Z）；Windows Build Validation run [52786337501](https://github.com/jionbobby-commits/Hephaestus/actions/runs/52786337501)（job 163387941724，Build onedir and verify version、Build installer and record evidence、Run Windows package tests 等全部成功，2026-12-30T16:00:27Z）。它们是合并后实际完成的 CI 证据，不代替本机限制披露。
 - 最终回填提交是本节之后新增的 docs 提交，只改本日报/矩阵，不改代码、测试、候选资产或门禁结论。系统时钟已跨过新加坡时区午夜，回填提交使用实际 2026-12-31 时间并由本地 SSH 签名，没有回填日期；§11 的贡献 3 是 **2026-12-30 当日**快照，跨日提交不能冒充昨日贡献。Git 历史保留该提交的准确 SHA。
+- 验收回填提交 D：`0c396febe09aea099410ba29992598339a903594`，父 C1，作者/提交者 Bobby Zhang <jionbobby@gmail.com>，实际时间 `2026-12-31T00:02:25+08:00`（跨新加坡午夜，不回填为30日），本地 SSH 签名 Good。D 的两次普通 feature push 均连接重置，普通 main push 连接失败（约21秒），每次均先确认远端 ref 尚未变化；随后按授权改用 GitHub Git Data API，先上传与本地 Git blob SHA 相同的两份内容，创建 tree `a86809ffc281c43a9fecd24c1a371d26f2e78c43` 完全一致（父树 `f2043b78e59fd492af10710e96ee62fc0392f9e9`），带本地签名创建 commit 返回 SHA 与本地 D 完全一致且签名/消息/父 SHA 核对一致，再 `force:false` 仅快进 feature 与 main 的 ref。未改写已有对象，不把 API 传输称为普通 git push。
+- 回填后的远端 Actions：D 的 feature Tests run 52787627796 **success**；main Tests run 52787804190 job 163392919526 **success**（2026-12-30T16:08:15Z）。D 仅 docs，未触发 Windows Build Validation；C1 的该工作流已成功，不能用 D 的文档 CI 替代候选打包验证。
+- 最终贡献复核使用当前账号 GraphQL：2026-12-30 当日日历 **3**、restricted 0（当日晚间为 feature-only 时曾为0，合并 main 后增加）；跨日后 2026-12-31 日历读到 **1**（回填 D），restricted 0。它们分别归属本地/平台日期，未混写为免费30日贡献；账号 `jionbobby-commits` 关联 D，签名验证 false/unknown_key 未变。
+- 文档校验更正：上述精确40位基线 `ddfe0e520d562824679ba3f56ca0c46dbac6dbeb` 先前在两处误写为少一个 `d` 的缩写，导致 `git merge-base --is-ancestor` 查找失败；实际 `git show 443ec6b^` 与 `git rev-parse 443ec6b^` 均返回该完整对象，父链存在且基线是 HEAD 祖先。仅修正文档/校验命令，不改历史；最终清账错误由后续 docs 提交记录，SHA 以 Git 历史为准。
 
 ## 12. 剩余风险与正式发布建议
 

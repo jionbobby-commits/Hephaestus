@@ -43,7 +43,7 @@
 
 下一阶段依次：1）在授权且已有本地模型的环境做真实 Provider 兼容/工具调用验收；2）隔离干净 Win10/11 VM 复测安装、WebView2、原生下载/关停与升级；3）决定签名与正式发布说明/资产冻结节奏；4）只有所有必要门绿灯后才 Release V3.0。若继续开发，先保留这些边界，不新增写入/同步/移动功能来替代验收。
 
-**验收后回填（2026-12-30）**：首轮 Linux Actions 真实失败 5 项，均定位为新增测试的 Windows 大小写/`_winapi` junction/宿主 keyring 假设；生产未改，C1 `eeebada` 仅修正两测试文件并普通推送。修正后本机最终全量 426 passed，远端 feature Actions 成功（415 passed/12 skipped）。随后普通 ff-only 将 main 快进到 C1 并推送，合并的是已验证 RC 源码与测试，不是正式 V3 Release；签名仍是本地 Good/GitHub unknown_key，真实模型/干净 VM/签名等阻断未因此消失。
+**验收后回填（2026-12-30）**：首轮 Linux Actions 真实失败 5 项，均定位为新增测试的 Windows 大小写/`_winapi` junction/宿主 keyring 假设；生产未改，C1 `eeebada` 仅修正两测试文件并普通推送。修正后本机最终全量 426 passed，远端 feature Actions 成功（415 passed/12 skipped）。随后普通 ff-only 将 main 快进到 C1 并推送，合并的是已验证 RC 源码与测试，不是正式 V3 Release；签名仍是本地 Good/GitHub unknown_key，真实模型/干净 VM/签名等阻断未因此消失。回填文档 D `0c396fe` 因两次普通 feature push 与普通 main push 网络失败，经 Git blob/tree/parent/完整签名 commit SHA 一致校验后仅用授权 Git Data API 非强制快进；最终 Tests 两分支成功，日报与矩阵记录更正一处基线缩写及最终贡献日期归属。
 
 ---
 
