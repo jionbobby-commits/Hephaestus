@@ -1,7 +1,8 @@
 # 路线图
 
-## V3.0 开发中（2026-12-29 更新，未发布）
+## V3.0 本机发布候选（2026-12-30 更新，未发布）
 
+- 2026-12-30 完成未签名 `3.0.0-rc.1` 本机候选构建与 TEMP 隔离验收。修复 R-07 `update_conversation` 原子 CAS、`system` 主题首击与 SSE 开始前快速停止；新增 40 后端/8 前端回归、最终全量426 passed/1 skipped/2 warnings。最终安装候选实测真实桌面+明确模拟端点、附件原生下载哈希、成功恢复/损坏拒绝、V2→V3 升级/卸载/重装保留。正式发布建议 **B — BLOCKED**：缺真实模型、干净 VM、签名/发布材料；候选只在本机 gitignored dist，不发布不上传。详见[发布矩阵](v3/release-readiness.md)与[12-30 日报](v3/reports/2026-12-30-daily-development-report.md)。
 - 2026-12-29 关闭两项数据完整性阻断：R-05 `update_note` 改用含 id/可选 expected revision 的原子条件 SQL UPDATE，单胜者递增、旧版本 409、失败/无效标签整笔回滚；状态操作按条件仅改自身字段，不再覆盖新正文。R-06 只把零附件且无侧车的真正 DB-only 备份视为旧格式；严格验证清单/数据库引用/精确附件树，暂存恢复前验证、替换后核验、失败回滚与完整安全副本。原始基线 11 failed/16 passed，最终新套件 29 passed、隔离全量 386 passed/1 skipped/2 warnings（308.00s），TEMP SQLite+虚构附件的恢复/三种损坏拒绝实测通过。首轮 Linux CI 因新 junction_root 参数错误码过严失败，仅追加测试可移植性修正（354464d）后功能与 main CI 均通过并普通 fast-forward 合入；不扩大为全 DataPort 并发/新包验收，**V3.0 发布门仍 BLOCKED**，无 V3 新包/Release。见[发布就绪矩阵](v3/release-readiness.md)与[今日日报](v3/reports/2026-12-29-daily-development-report.md)。
 - 2026-12-28 完成发布阻断 R-02/R-03/R-04 的安全边界修复：Provider 畸形响应与异常日志不再透传含合成 key 的校验/throwable 文本，422 只保留安全位置与静态类型/消息，普通 settings 拒绝凭据键/值并隐藏历史污染行而不删数据。41 项新哨兵初始 39 failed、2 passed，修复后 41 passed；关联定向 251 passed、1 skipped、2 warnings，隔离全量 357 passed、1 skipped、2 warnings；实际无头桌面进程 + TEMP SQLite/DPAPI + 本地模拟端点的响应/SSE/DEBUG 日志/盘面/重启/删除验证通过。没有真实模型/GUI/新包验收；未改权限/UI/schema，V2 资产与 Releases 不变。R-05 原子 revision/CAS、R-06 备份附件完整性仍阻断，**V3.0 发布门 BLOCKED**；见[发布就绪矩阵](v3/release-readiness.md)与[今日日报](v3/reports/2026-12-28-daily-development-report.md)。
 

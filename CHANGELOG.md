@@ -1,6 +1,12 @@
 # 更新记录
 
-## V3.0 开发中（未发布，2026-12-29 更新）
+## V3.0 开发中（本机发布候选，未发布，2026-12-30 更新）
+
+### 2026-12-30：3.0.0-rc.1 候选验收与三处实际缺陷修复（未发布）
+
+- `update_conversation` 改为 owner 层含 id/可选 expected revision 的原子条件 UPDATE；同句 atomic 更新标题/Provider/model/prompt/archived，SQL JSON 表达式保留 extras。旧版本并发双赢覆盖修复为仅一个成功、另一个明确 409，缺失 404，写异常回滚不污染 Session。新增 `tests/test_v3_conversation_cas.py` 7 项；附件 Windows 路径/junction/越界及正常删读边界新增 `tests/test_v3_attachment_paths.py` 33 项，未发现需改的附件生产代码。
+- 实际安装候选发现 `AppSettings.theme=system` 与旧 UI 两态假设不一致，首击只把 system 写成 dark 无可见变化；新增 `static/theme.js` 纯函数按有效外观切到相反显式主题，3 项前端回归。快速点击停止在 SSE `start` 前发出乐观本地消息 ID 导致 404且生成继续完成；`static/chat.js` 忽略本地/乐观 ID 并有界重试接受无消息 ID 的停止意图，5 项前端回归。后端停止/CAS 未重写。
+- 最终隔离串行全量 **426 passed, 1 skipped, 2 warnings in 318.76s**；编译、JS 语法、前端 28 项、移动宿主 6 项+tsc通过。最终重建的安装候选完成真实 pywebview 窗口（模拟端点明确非真实模型）笔记/搜索/深浅主题/附件原生另存下载/工具授权/停止/正常退出；打包附件备份→新目标恢复哈希一致，损坏侧车返回422且目标不变；实际 V2.0.2-rc.1→V3.0.0-rc.1 覆盖升级保留虚构笔记/附件/密文及 has_key，卸载/重装再次读回。只有 TEMP 虚构数据，未改真实 DB/V2 资产；新增候选截图与 [12-30 日报](docs/v3/reports/2026-12-30-daily-development-report.md)。发布门结论 **B — BLOCKED**（真实模型、干净 VM、签名/发布材料），无 V3 Release。
 
 ### 2026-12-29：笔记原子 revision 与备份附件完整性（开发中，已合入 main，未发布）
 
