@@ -9,7 +9,7 @@ import json
 import uuid
 from typing import Any
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from app.v2.attachments import begin_immediate_write, remove_attachment_files
@@ -692,30 +692,53 @@ class SqlAlchemyDataPort:
         return self.conversation_public(row)
 
     def update_conversation(self, conversation_id: str, payload: ConversationPatch) -> ConversationRead:
-        row = self._conversation(conversation_id)
-        if payload.revision is not None and payload.revision != row.revision:
-            raise ConflictError("对话已被其他操作修改，请刷新后重试")
         fields = payload.model_fields_set
+        now = utc_now_iso()
+        values: dict[str, Any] = {
+            "revision": ConversationV2.revision + 1,
+            "updated_at": now,
+        }
         if "title" in fields and payload.title is not None:
-            row.title = payload.title.strip()
+            values["title"] = payload.title.strip()
         if "provider_id" in fields and payload.provider_id is not None:
-            row.provider_id = payload.provider_id
+            values["provider_id"] = payload.provider_id
         if "model" in fields and payload.model is not None:
-            row.model = payload.model
+            values["model"] = payload.model
         if "archived" in fields and payload.archived is not None:
-            row.archived_at = utc_now_iso() if payload.archived else None
+            values["archived_at"] = now if payload.archived else None
         if "system_prompt" in fields:
-            extra = self._conversation_extra(row)
+            # Keep unrelated extra_json keys without a lost-update read/modify/write.
+            # SQLite parses the stored JSON inside the same conditional UPDATE.
+            current_extra = case(
+                (func.json_valid(ConversationV2.extra_json), ConversationV2.extra_json),
+                else_="{}",
+            )
             if payload.system_prompt:
-                extra["system_prompt"] = payload.system_prompt
+                values["extra_json"] = func.json_set(current_extra, "$.system_prompt", payload.system_prompt)
             else:
-                extra.pop("system_prompt", None)
-            row.extra_json = json.dumps(extra, ensure_ascii=False)
-        row.revision += 1
-        row.updated_at = utc_now_iso()
-        self.session.commit()
-        self.session.refresh(row)
-        return self.conversation_public(row)
+                values["extra_json"] = func.json_remove(current_extra, "$.system_prompt")
+
+        statement = update(ConversationV2).where(ConversationV2.id == conversation_id)
+        if payload.revision is not None:
+            statement = statement.where(ConversationV2.revision == payload.revision)
+        try:
+            changed = self.session.execute(
+                statement.values(**values).execution_options(synchronize_session=False)
+            )
+            if changed.rowcount != 1:
+                self.session.rollback()
+                self.session.expire_all()
+                current = self._conversation(conversation_id)
+                raise ConflictError(f"对话已被其他操作修改: 当前 revision={current.revision}")
+            self.session.commit()
+        except ConflictError:
+            raise
+        except Exception:
+            self.session.rollback()
+            self.session.expire_all()
+            raise
+        self.session.expire_all()
+        return self.conversation_public(self._conversation(conversation_id))
 
     def delete_conversation(self, conversation_id: str) -> None:
         row = self._conversation(conversation_id)

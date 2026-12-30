@@ -347,6 +347,30 @@
       ' 安全约束始终优先。';
   }
 
+  // /stop accepts an omitted id, but an optimistic row is not a server message.
+  // Never send its local id. An intent may also arrive before the backend has
+  // registered the stream, so retry only an explicit {stopped:false} response.
+  function stopTargetId(message) {
+    if (!message || message.role !== 'assistant' || message.optimistic) return null;
+    if (typeof message.id !== 'string' || !message.id || message.id.startsWith('local-')) return null;
+    return message.id;
+  }
+
+  async function requestStopWhenReady(port, conversationId, getTargetId, isStreaming, options = {}) {
+    const attempts = Number.isInteger(options.attempts) && options.attempts > 0 ? options.attempts : 100;
+    const delayMs = Number.isFinite(options.delayMs) && options.delayMs >= 0 ? options.delayMs : 50;
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      if (!isStreaming()) return { stopped: false };
+      const targetId = getTargetId();
+      const result = await port.stopAIGeneration(conversationId, targetId || undefined);
+      if ((result && result.stopped) || !isStreaming()) return result || { stopped: false };
+      if (attempt + 1 < attempts && delayMs > 0) {
+        await new Promise(resolve => setTimeout(resolve, delayMs));
+      }
+    }
+    return { stopped: false };
+  }
+
   function initChat() {
     if (typeof document === 'undefined') return null;
     const byId = id => document.getElementById(id);
@@ -953,14 +977,26 @@
     }
 
     async function stopGeneration() {
-      if (!state.streaming || !state.port || !state.conversationId) return;
+      if (!state.streaming || !state.port || !state.conversationId || state.stopRequested) return;
       state.stopRequested = true;
       updateComposer();
-      const lastAssistant = [...state.messages].reverse().find(message => message.role === 'assistant');
+      const port = state.port;
+      const conversationId = state.conversationId;
+      const isStreaming = () => state.streaming && state.port === port && state.conversationId === conversationId;
+      const getTargetId = () => stopTargetId([...state.messages].reverse().find(message => message.role === 'assistant'));
       try {
-        await state.port.stopAIGeneration(state.conversationId, lastAssistant && lastAssistant.id ? lastAssistant.id : undefined);
+        const result = await requestStopWhenReady(port, conversationId, getTargetId, isStreaming);
+        if (isStreaming() && !(result && result.stopped)) {
+          state.stopRequested = false;
+          updateComposer();
+          showNotice('停止请求未生效，生成仍在继续。请重试。', { error: true });
+        }
       } catch (error) {
-        showNotice('停止请求失败：' + (error && error.message ? error.message : '未知错误'), { error: true });
+        if (isStreaming()) {
+          state.stopRequested = false;
+          updateComposer();
+          showNotice('停止请求失败：' + (error && error.message ? error.message : '未知错误'), { error: true });
+        }
       }
     }
 
@@ -1391,5 +1427,6 @@
     STYLE_OPTIONS, LENGTH_LABELS, DEFAULT_PERSONA,
     escapeHtml, safeHref, renderMarkdown, highlightCode, createSseParser,
     normalizeMessage, applyChatEvent, personaPreview, initChat, uid,
+    stopTargetId, requestStopWhenReady,
   };
 });

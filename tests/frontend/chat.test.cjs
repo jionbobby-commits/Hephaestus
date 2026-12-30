@@ -218,3 +218,64 @@ test('chat DOM cache registers every referenced element id including the tool gr
   assert.ok(html.includes('id="chatToolSummary"'));
   assert.ok(html.includes('data-chat-tool'));
 });
+
+test('optimistic assistant ids are never sent to the stop endpoint', () => {
+  assert.equal(chat.stopTargetId({ role: 'assistant', id: 'local-assistant-1', optimistic: true }), null);
+  assert.equal(chat.stopTargetId({ role: 'assistant', id: 'local-assistant-1' }), null);
+  assert.equal(chat.stopTargetId({ role: 'user', id: 'message-1' }), null);
+  assert.equal(chat.stopTargetId({ role: 'assistant', id: 'server-message-1', optimistic: false }), 'server-message-1');
+});
+
+test('an early stop retries without an id, then stops the admitted server message', async () => {
+  let targetId = null;
+  const calls = [];
+  const result = await chat.requestStopWhenReady({
+    async stopAIGeneration(conversationId, messageId) {
+      calls.push(messageId);
+      if (!messageId) { targetId = 'server-message-1'; return { stopped: false }; }
+      return { stopped: messageId === targetId };
+    },
+  }, 'conversation-1', () => targetId, () => true, { attempts: 3, delayMs: 0 });
+  assert.deepEqual(calls, [undefined, 'server-message-1']);
+  assert.equal(result.stopped, true);
+});
+
+test('a stop retry stops once the server message is already known', async () => {
+  const calls = [];
+  const result = await chat.requestStopWhenReady({
+    async stopAIGeneration(conversationId, messageId) {
+      calls.push([conversationId, messageId]);
+      return { stopped: true };
+    },
+  }, 'conversation-1', () => 'server-message-1', () => true, { attempts: 3, delayMs: 0 });
+  assert.deepEqual(calls, [['conversation-1', 'server-message-1']]);
+  assert.equal(result.stopped, true);
+});
+
+test('a stop retry exits when the stream already finished and does not mask network errors', async () => {
+  let streaming = true;
+  let calls = 0;
+  const finished = await chat.requestStopWhenReady({
+    async stopAIGeneration() { calls += 1; streaming = false; return { stopped: false }; },
+  }, 'conversation-1', () => 'server-message-1', () => streaming, { attempts: 3, delayMs: 0 });
+  assert.equal(finished.stopped, false);
+  assert.equal(calls, 1);
+  const idle = await chat.requestStopWhenReady({
+    async stopAIGeneration() { throw new Error('must not send stop for a finished stream'); },
+  }, 'conversation-1', () => 'server-message-1', () => false, { attempts: 3, delayMs: 0 });
+  assert.equal(idle.stopped, false);
+  let failures = 0;
+  await assert.rejects(() => chat.requestStopWhenReady({
+    async stopAIGeneration() { failures += 1; throw new Error('network unavailable'); },
+  }, 'conversation-1', () => undefined, () => true, { attempts: 3, delayMs: 0 }), /network unavailable/);
+  assert.equal(failures, 1);
+});
+
+test('an unaccepted stop is bounded and returns a visible non-success result', async () => {
+  let calls = 0;
+  const result = await chat.requestStopWhenReady({
+    async stopAIGeneration() { calls += 1; return { stopped: false }; },
+  }, 'conversation-1', () => null, () => true, { attempts: 2, delayMs: 0 });
+  assert.equal(result.stopped, false);
+  assert.equal(calls, 2);
+});

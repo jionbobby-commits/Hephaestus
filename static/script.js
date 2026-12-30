@@ -1341,8 +1341,13 @@ el.restore.onclick = () => { const n = noteById(state.sel); if (n) setTrash(n, f
 $('#exportBtn').onclick = e => { const n = noteById(state.sel); if (n) UI.menu(e.currentTarget, [{ label: '导出为 Markdown', icon: 'file-text', onClick: () => exportNote(n, 'md') }, { label: '导出为 TXT', icon: 'file-text', onClick: () => exportNote(n, 'txt') }]); };
 el.noteTags.addEventListener('click', e => { if (e.target.closest('#editTagsBtn')) { const n = noteById(state.sel); if (n) openNoteTags(n); } });
 
-const applyTheme = () => { document.documentElement.dataset.theme = D.ui.theme; $('#themeBtn').innerHTML = ic(D.ui.theme === 'dark' ? 'sun' : 'moon', 20); };
-$('#themeBtn').onclick = () => { D.ui.theme = D.ui.theme === 'dark' ? 'light' : 'dark'; Store.save(); applyTheme(); };
+const themePrefersDark = () => matchMedia('(prefers-color-scheme: dark)').matches;
+const applyTheme = () => {
+  const theme = HephaestusTheme.resolveTheme(D.ui.theme, themePrefersDark());
+  document.documentElement.dataset.theme = theme;
+  $('#themeBtn').innerHTML = ic(theme === 'dark' ? 'sun' : 'moon', 20);
+};
+$('#themeBtn').onclick = () => { D.ui.theme = HephaestusTheme.nextTheme(D.ui.theme, themePrefersDark()); Store.save(); applyTheme(); };
 $('#moreBtn').onclick = e => UI.menu(e.currentTarget, [
   { label: '新建笔记', icon: 'plus', onClick: () => createNote() },
   { label: '导入 Markdown 文件', icon: 'upload', onClick: () => $('#mdInput').click() },
@@ -2537,7 +2542,7 @@ function openWorkspaceSettings() {
   const draw = () => {
     $$('[data-group]', body).forEach(b => { b.classList.toggle('active', b.dataset.group === group); b.setAttribute('aria-current', b.dataset.group === group ? 'true' : 'false'); });
     const sections = {
-      appearance: `<h3>外观</h3>${row('颜色主题', `当前为${D.ui.theme === 'dark' ? '深色' : '浅色'}模式`, 'theme', '切换主题')}${row('笔记布局', `当前为${D.ui.layout === 'grid' ? '网格' : '列表'}视图`, 'layout', '切换布局')}`,
+      appearance: `<h3>外观</h3>${row('颜色主题', `当前为${D.ui.theme === 'system' ? '跟随系统' : D.ui.theme === 'dark' ? '深色' : '浅色'}模式`, 'theme', '切换主题')}${row('笔记布局', `当前为${D.ui.layout === 'grid' ? '网格' : '列表'}视图`, 'layout', '切换布局')}`,
       editor: `<h3>编辑体验</h3>${row('快捷键', 'Ctrl + N 新建笔记，Ctrl + K 搜索，Ctrl + S 保存。')}${row('Markdown 输入', '在行首输入 #、- 或 1. 后按空格，可创建标题或列表。')}`,
       data: `<h3>数据管理</h3>${row('导入 Markdown', '从本地 Markdown 或文本文件创建笔记。', 'import', '选择文件')}${row('批量导出', '将笔记、附件和元数据保存为 ZIP。', 'export', '导出')}${row('备份与恢复', '管理数据库备份和恢复入口。', 'backup', '打开')}`,
       attachments: `<h3>附件维护</h3>${row('维护工具', '查看附件维护状态。恢复和清理操作保留原有确认流程。', 'maintenance', '打开工具')}`,

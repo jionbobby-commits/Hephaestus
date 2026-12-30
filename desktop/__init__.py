@@ -1,3 +1,3 @@
-"""Hephaestus Windows 桌面端（V2.0.2 RC）."""
+"""Hephaestus Windows 桌面端（V3.0.0 RC1）."""
 
-__version__ = "2.0.2-rc.1"
+__version__ = "3.0.0-rc.1"
