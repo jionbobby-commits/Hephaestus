@@ -94,6 +94,8 @@
 - 本轮安全保护提交 **f36fedfa7581156dd04ce0b421affb948b696cf3**，父 89c87be，作者/提交者 Bobby Zhang <jionbobby@gmail.com>，真实时间 2026-12-31T21:59:16+08:00，subject “fix(desktop): require explicit temp profile for automation”。修改 desktop/main.py、desktop/paths.py、docs/windows-desktop.md，新增 tests/test_desktop_automation_isolation.py（4 文件 +209/-10）。本地 SSH 签名 Good。普通 git push origin feat/v3-release-rc-20261230 成功，远端 feature SHA 精确一致；GitHub API author/committer=jionbobby-commits、verification=false/unknown_key。
 - 该提交触发的 GitHub Actions Tests **run 52977563183**（job 164028519803，名 test）completed/success，updated 2026-12-31T14:01:07Z。地址 https://github.com/jionbobby-commits/Hephaestus/actions/runs/52977563183 。此前 main 的 Tests/Windows Build Validation 和 C1 测试兼容修正的成功记录保留在 12-30 文档，不把它们写成今天重新跑的结果。
 - 当日贡献基于 GraphQL 实际日历读取：推送安全保护前今日计数 2（restricted=0，均来自已有文档提交）。只推 feature 后尚未变化；只有进入默认分支后才按 GitHub 真实日历体现。本次正式收尾提交及最终 main/Actions/贡献数在交付回执给出，未预设“已点亮”或伪造贡献。
+- **文档提交实测回执（提交后回填）**：本报告与 release-readiness.md 的文档提交为 **73a6830a4eb20d54658abb881d6cb98415447e00**，父 f36fedf，作者/提交者 Bobby Zhang <jionbobby@gmail.com>，实际时间 2026-12-31T22:05:24+08:00，subject “docs(v3): record frozen RC closeout and automation isolation fix”，本地 SSH 签名 Good。普通推送 feature 成功；feature Tests run **52978474194** success（updated 14:07:10Z），随后普通 fast-forward main 并普通推送成功，main Tests run **52978823491** success（updated 14:09:23Z，job 164032654972）。API 核实 feature/main refs 均为该 SHA，author/committer=jionbobby-commits，GitHub verification=false/unknown_key。该推送仅改文档，按 windows-build-validation.yml 的 build/**、installer/** 路径过滤不触发 Windows Build Validation；不把未触发的运行列为通过，也不把它当今日新构建。
+- 同日 GraphQL 实测贡献：安全保护 F 合入前今日计数 2；G 进入 main 后今日 **4**，restricted=0。增加的 2 条对应实际进入默认分支的代码保护提交与文档提交，未为贡献制造空提交。本节以上证据来自本报告 G 提交后的只读 API 查询；随后仅回填这些结果的收据提交不改变代码、候选或发布结论。
 - 本报告和更新后的 release-readiness.md 是安全保护提交之后的文档提交；不含候选二进制、真实日志/DB、密钥或临时脚本。没有 force push、reset、clean、rebase、历史重写或空提交。
 
 ## 11. V2 资产保护情况
@@ -101,7 +103,7 @@
 - GitHub API 在收尾读取的实际 Release 列表仍只有 v2.0.2-rc.1（ID 489781221，prerelease=true/draft=false）、v2.0.0（ID 462240213）、v1.3.0（ID 454393314）；无 V3 Release。
 - v2.0.2-rc.1 现存 5 个资产保持：安装包 22892592B / sha256 160c498504f24314be0a1294689f682428ac2031627cb0b127f552c080c8d119，便携 24667721B / c2705a3d71d9ac092b41414137dfd8f40dcee0b87feb098f7a4adb18ed8aff34，onefile 24773184B / ba0a3cd4920c0489443a93fe6f87b1a7dac02977816997abc7eb9ebeea226ea0，release-notes.md 6697B / 42167b51bbf14c95f4b6ea46e691579b8133ff719de27d8b4da720dc4faba8e6，SHA256SUMS.txt 391B / 92cbf612dfa8c8542c96188eadf53d3a063320cd702164301f04f2ca841db6b2。
 - v2.0.0 的 4 个资产保持：Setup 22645118B / d8cb302e652eb40915fd960e1ff52586e4bf260d4a78720407b61f552badc4f7，Portable 24347230B / 6aea8d945e933251e60706fb2b23bd4ce3d0d34b2e60eb0dd882fc3684df76bf，onefile 24527279B / 134d3939ac9a136c1b9392f99a68e400ef84c4ece8b1d8c8f3bafca0e21b2a0c，SHA256SUMS.txt 410B / b626b913ddd02e9a3916f44c338fa79c006fdb8f7a7d583ad7e00864d43db93b。v1.3.0 ID/四个资产亦保持。
-- 本章是 GitHub API 收尾基线；最终交付再读一次核对没有同名资产覆盖/新 Release。本轮只推 feature 与后续 docs/main，不调用任何 release/assets 修改接口，未重建或上传候选。
+- 在 G 合入 main 后再次读取 GitHub Releases API（分页 per_page=100）：仍仅 v2.0.2-rc.1、v2.0.0、v1.3.0 三项，ID/名称/大小/SHA256 digest 与收尾基线逐项相同；v1.3.0 的 4 个资产及 digest 也保留。v3 tags 查询仍为空，无正式 V3 Tag/Release。本轮只推 feature 与 docs/main，不调用任何 release/assets 修改接口，未重建或上传候选。
 
 ## 12. 最终发布结论
 
