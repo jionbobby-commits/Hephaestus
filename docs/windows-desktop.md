@@ -202,14 +202,16 @@ backups\，最后原子替换目标数据库。任何一步失败都不会修改
 
 | 参数 | 说明 |
 |---|---|
-| --data-dir PATH | 指定数据目录（默认 %LOCALAPPDATA%\Hephaestus） |
+| --data-dir PATH | 指定数据目录；正常窗口启动默认 %LOCALAPPDATA%\Hephaestus，headless 与 self-test 必须显式指定隔离临时目录 |
 | --port PORT | 指定本地服务端口（默认自动选择空闲端口） |
 | --import-db PATH | 从旧的 Hephaestus SQLite 数据库导入数据 |
 | --startup-timeout SEC | 本地服务启动超时时间 |
-| --headless | 只启动后端不打开窗口，输出 JSON 信息，供脚本或排障使用 |
-| --self-test REPORT | 启动后端做自检并写入 JSON 报告，成功返回 0 |
+| --headless | 只启动后端不打开窗口，输出 JSON 信息；必须同时显式指定 --data-dir 临时目录，漏写返回 2 且不初始化任何配置 |
+| --self-test REPORT | 启动后端做自检并写入 JSON 报告，成功返回 0；必须同时显式指定 --data-dir 临时目录，漏写返回 2 且不初始化任何配置 |
 | --check-runtime [REPORT] | 检测 WebView2，输出 JSON，可选写入报告文件 |
 | --version | 输出版本号 |
+
+只有正常窗口启动保留默认用户目录。自检和无窗口自动化只接受显式 --data-dir，不接受继承的 HEPHAESTUS_DATA_DIR 等环境变量回退；缺少参数时在设置日志、创建目录、初始化数据库前退出 2，自检报告的 code 为 explicit_data_dir_required。正常窗口启动的默认配置行为不变。此项为 2026-12-31 源码加固，未重建本轮冻结的 RC.1 产物。
 
 ## 关闭与保存
 

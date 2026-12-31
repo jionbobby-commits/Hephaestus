@@ -30,7 +30,12 @@ from desktop import __version__
 from desktop.dialogs import show_error, show_info
 from desktop.legacy import LegacyImportError, auto_import_legacy, import_database
 from desktop.maintenance import AttachmentMaintenanceService
-from desktop.paths import AppPaths, resolve_paths
+from desktop.paths import (
+    AppPaths,
+    ExplicitDataDirRequiredError,
+    resolve_automation_paths,
+    resolve_paths,
+)
 from desktop.server import BackendServer, BackendStartError, health_url, watch_backend
 from desktop.single_instance import SingleInstance
 from desktop import server as server_module
@@ -245,11 +250,11 @@ def prepare_environment(
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="Hephaestus", description="Hephaestus 本地笔记桌面版")
-    parser.add_argument("--data-dir", type=Path, default=None, help="覆盖用户数据目录（默认 %%LOCALAPPDATA%%\\Hephaestus）")
+    parser.add_argument("--data-dir", type=Path, default=None, help="显式指定数据目录（正常桌面启动默认 %%LOCALAPPDATA%%\\Hephaestus；headless/self-test 必须指定隔离临时目录）")
     parser.add_argument("--port", type=int, default=None, help="指定后端端口（默认自动选择空闲端口）")
     parser.add_argument("--import-db", type=Path, default=None, help="启动前把指定 SQLite 数据库复制到用户数据目录")
     parser.add_argument("--startup-timeout", type=float, default=25.0, help="等待健康检查的超时秒数")
-    parser.add_argument("--headless", action="store_true", help="仅启动本地后端，不打开窗口（自动化测试/排查用）")
+    parser.add_argument("--headless", action="store_true", help="仅启动本地后端，不打开窗口（必须同时显式指定 --data-dir 临时目录）")
     parser.add_argument(
         "--check-runtime",
         nargs="?",
@@ -258,7 +263,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         metavar="REPORT",
         help="检查 WebView2 Runtime 并输出 JSON；可把报告写入指定文件（不启动窗口）",
     )
-    parser.add_argument("--self-test", type=Path, default=None, metavar="REPORT", help="启动后端并自检，把 JSON 报告写入指定文件后退出（打包验证用）")
+    parser.add_argument("--self-test", type=Path, default=None, metavar="REPORT", help="启动后端并自检，把 JSON 报告写入指定文件后退出（必须同时显式指定 --data-dir 临时目录）")
     parser.add_argument("--version", action="store_true", help="输出版本号后退出")
     return parser.parse_args(argv)
 
@@ -282,7 +287,12 @@ def run_check_runtime(report_path: str | None = None) -> int:
 
 
 def run_headless(args: argparse.Namespace) -> int:
-    paths = resolve_paths(args.data_dir)
+    # 自检/脚本模式不能因为漏写参数而回落到真实 LOCALAPPDATA 或继承的环境变量。
+    try:
+        paths = resolve_automation_paths(args.data_dir)
+    except ExplicitDataDirRequiredError as exc:
+        emit_json({"ok": False, "code": "explicit_data_dir_required", "error": str(exc)})
+        return 2
     try:
         if not args.version:
             setup_logging(paths.log_file)
@@ -325,7 +335,26 @@ def run_self_test(args: argparse.Namespace) -> int:
     """打包后的可执行文件自检：真实启动后端、检查健康接口与数据库文件。"""
     import importlib.metadata as metadata
 
-    paths = resolve_paths(args.data_dir)
+    target = Path(args.self_test)
+    try:
+        paths = resolve_automation_paths(args.data_dir)
+    except ExplicitDataDirRequiredError as exc:
+        report = {
+            "ok": False,
+            "code": "explicit_data_dir_required",
+            "frozen": bool(getattr(sys, "frozen", False)),
+            "db": None,
+            "log": None,
+            "url": None,
+            "health": False,
+            "webview": None,
+            "webview2": None,
+            "error": str(exc),
+        }
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"自检未启动：{exc}", file=sys.stderr)
+        return 2
     setup_logging(paths.log_file)
     report: dict[str, object] = {
         "ok": False,
@@ -356,7 +385,6 @@ def run_self_test(args: argparse.Namespace) -> int:
     finally:
         backend.stop()
 
-    target = Path(args.self_test)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     LOGGER.info("self-test 结果: %s", report)

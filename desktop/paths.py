@@ -97,6 +97,20 @@ def resolve_paths(root: str | Path | None = None) -> AppPaths:
     return AppPaths(_default_root().expanduser().resolve())
 
 
+class ExplicitDataDirRequiredError(ValueError):
+    """自动化入口没有显式提供数据目录；必须在写入日志或数据库前拒绝启动。"""
+
+
+def resolve_automation_paths(root: str | Path | None) -> AppPaths:
+    """自检/无窗口自动化只接受显式 --data-dir，不继承默认用户目录或环境回退。"""
+    if root is None or (isinstance(root, str) and not root.strip()):
+        raise ExplicitDataDirRequiredError(
+            "自检与 headless 自动化必须显式指定隔离的临时目录：--data-dir <PATH>；"
+            "不会使用默认用户配置或环境变量回退。"
+        )
+    return AppPaths(Path(root).expanduser().resolve())
+
+
 def project_dir() -> Path:
     """源码仓库根目录（未打包时）。"""
     return Path(__file__).resolve().parent.parent
