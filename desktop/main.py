@@ -250,7 +250,7 @@ def prepare_environment(
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="Hephaestus", description="Hephaestus 本地笔记桌面版")
-    parser.add_argument("--data-dir", type=Path, default=None, help="显式指定数据目录（正常桌面启动默认 %%LOCALAPPDATA%%\\Hephaestus；headless/self-test 必须指定隔离临时目录）")
+    parser.add_argument("--data-dir", default=None, help="显式指定数据目录（正常桌面启动默认 %%LOCALAPPDATA%%\\Hephaestus；headless/self-test 必须指定隔离临时目录）")
     parser.add_argument("--port", type=int, default=None, help="指定后端端口（默认自动选择空闲端口）")
     parser.add_argument("--import-db", type=Path, default=None, help="启动前把指定 SQLite 数据库复制到用户数据目录")
     parser.add_argument("--startup-timeout", type=float, default=25.0, help="等待健康检查的超时秒数")

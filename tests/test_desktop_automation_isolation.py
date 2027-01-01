@@ -25,10 +25,20 @@ def _synthetic_env(tmp_path: Path) -> dict[str, str]:
     return env
 
 
-def _run_entry(args: list[str], env: dict[str, str], *, input_text: str | None = None) -> subprocess.CompletedProcess[str]:
+def _run_entry(
+    args: list[str],
+    env: dict[str, str],
+    *,
+    input_text: str | None = None,
+    cwd: Path | None = None,
+) -> subprocess.CompletedProcess[str]:
+    if cwd is not None:
+        # 空白路径在旧实现中会被 Path 归一化成 cwd；在一次性工作目录内用源码复现。
+        env = dict(env)
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(PROJECT_ROOT), env.get("PYTHONPATH", "")]))
     return subprocess.run(
         [sys.executable, "-m", "desktop.main", *args],
-        cwd=str(PROJECT_ROOT),
+        cwd=str(cwd or PROJECT_ROOT),
         env=env,
         input=input_text,
         capture_output=True,
@@ -63,6 +73,55 @@ def test_self_test_without_explicit_data_dir_does_not_create_profile(tmp_path: P
     assert report["db"] is None and report["log"] is None
     assert report["health"] is False and report["url"] is None
     _assert_isolation_error(report["error"])
+    assert not (tmp_path / "虚构 LocalAppData").exists()
+
+
+@pytest.mark.parametrize("root", [None, "", "   ", Path("   ")])
+def test_resolver_rejects_missing_or_blank_path(root: str | Path | None, tmp_path: Path) -> None:
+    from desktop.paths import ExplicitDataDirRequiredError, resolve_automation_paths
+
+    with pytest.raises(ExplicitDataDirRequiredError, match="--data-dir"):
+        resolve_automation_paths(root)
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_blank_data_dir_cannot_select_workdir_for_self_test(tmp_path: Path, blank: str) -> None:
+    workdir = tmp_path / "isolated working directory"
+    workdir.mkdir()
+    report_path = tmp_path / "blank-report.json"
+
+    completed = _run_entry(
+        ["--self-test", str(report_path), "--data-dir", blank],
+        _synthetic_env(tmp_path),
+        input_text="stop\n",
+        cwd=workdir,
+    )
+
+    assert completed.returncode == EXIT_ISOLATION_REQUIRED, completed.stdout + completed.stderr
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["ok"] is False and report["code"] == ERROR_CODE
+    assert report["db"] is None and report["log"] is None
+    assert list(workdir.iterdir()) == []
+    assert not (tmp_path / "虚构 LocalAppData").exists()
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_blank_data_dir_cannot_select_workdir_for_headless(tmp_path: Path, blank: str) -> None:
+    workdir = tmp_path / "isolated working directory"
+    workdir.mkdir()
+
+    completed = _run_entry(
+        ["--headless", "--data-dir", blank],
+        _synthetic_env(tmp_path),
+        input_text="stop\n",
+        cwd=workdir,
+    )
+
+    assert completed.returncode == EXIT_ISOLATION_REQUIRED, completed.stdout + completed.stderr
+    payload = json.loads(completed.stdout.strip())
+    assert payload["ok"] is False and payload["code"] == ERROR_CODE
+    assert list(workdir.iterdir()) == []
     assert not (tmp_path / "虚构 LocalAppData").exists()
 
 

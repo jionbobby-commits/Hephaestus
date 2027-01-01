@@ -102,8 +102,8 @@ class ExplicitDataDirRequiredError(ValueError):
 
 
 def resolve_automation_paths(root: str | Path | None) -> AppPaths:
-    """自检/无窗口自动化只接受显式 --data-dir，不继承默认用户目录或环境回退。"""
-    if root is None or (isinstance(root, str) and not root.strip()):
+    """自动化只接受非空白的显式目录；空白 Path 不能被归一化成当前工作目录。"""
+    if root is None or not str(root).strip():
         raise ExplicitDataDirRequiredError(
             "自检与 headless 自动化必须显式指定隔离的临时目录：--data-dir <PATH>；"
             "不会使用默认用户配置或环境变量回退。"
